@@ -544,7 +544,8 @@
       drawMap(); drawClasses(); drawResearch(); drawStudyData(); draw(); drawQuick(); rememberAdvanced(); wizard(false);
       // 第 30 版：研究功能只給研究參與教師（主持人指派了研究階段）與主持人看
       if (session.test) { let inStudy = false; try { const me = await (await fetch('/api/study/me', { cache: 'no-store' })).json(); inStudy = !!me.phase; } catch { /* 略過 */ }
-        if (!inStudy) { for (const id of ['researchSection', 'studyDataSection']) $(id).hidden = true; document.querySelectorAll('a[href="scenario.html"], .tnav a[href="#researchSection"], .tnav a[href="#studyDataSection"]').forEach(a => a.hidden = true); } }
+        // 第 39 版：「現場試用紀錄」（教師人數、學生人數、試算表）一般試用老師也要能改，只藏研究資料與情境探試
+        if (!inStudy) { $('studyDataSection').hidden = true; document.querySelectorAll('a[href="scenario.html"], .tnav a[href="#studyDataSection"]').forEach(a => a.hidden = true); } }
       $('shape').onchange = () => { collect(); draw(); drawQuick(); };
       // 第 30 版複測：在進階設定改了任何一項，上面的「改過 N 項／回到建議設定」馬上更新（不重畫設定區，焦點不跑掉）
       $('fields').addEventListener('change', () => { collect(); drawQuick(); });
