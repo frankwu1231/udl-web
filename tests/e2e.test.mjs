@@ -2851,3 +2851,17 @@ test('第 36 版第 5 輪：高對比下，還不能按的「下一步」是白�
   const after = await look(); assert.equal(after[0], false); assert.equal(after[1], 'rgb(0, 0, 0)');
   assert.deepEqual(p.errors, []); await p.page.context().close();
 });
+
+test('第 39 版：不在研究名單的測試教師也看得到「現場試用紀錄」，可以改教師與學生人數；研究資料區仍藏起來', { skip: skip || !distReady }, async () => {
+  const ctx = await browser.newContext(), page = await ctx.newPage(); const errors = []; page.on('pageerror', e => errors.push(e.message));
+  await page.goto(base + '/portal.html');
+  assert.equal(await page.evaluate(async () => (await fetch('/api/test-login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: 'test', password: 'e2e-pass', teacher: 'T09' }) })).status), 200);
+  await page.goto(base + '/teacher.html'); await page.waitForSelector('#researchStudents', { state: 'attached' });
+  await page.waitForFunction(() => document.querySelector('#studyDataSection')?.hidden === true);
+  assert.equal(await page.$eval('#researchSection', e => e.hidden), false, '現場試用紀錄要看得到');
+  assert.equal(await page.$eval('.tnav a[href="#researchSection"]', e => e.hidden), false);
+  await page.click('.tnav a[href="#researchSection"]');
+  await page.fill('#researchTeachers', '10'); await page.fill('#researchStudents', '8'); await page.click('#saveDraft');
+  await page.waitForFunction(async () => { const d = await (await fetch('/api/teacher/lessons')).json(); return d.draft?.research?.students === 8 && d.draft?.research?.teachers === 10; });
+  assert.deepEqual(errors, []); await ctx.close();
+});
