@@ -24,3 +24,13 @@ test('注音字表每一筆的讀音都只有注音，沒有黏到國字', () =>
   const bad = all.split(' ').filter(Boolean).filter(e => /[一-鿿]/.test(e.slice(1)));
   assert.deepEqual(bad, []);
 });
+
+// 第 39 版：「籬笆」的笆讀 ㄅㄚ（不是輕聲）；聲調包在 z-w 裡排在注音右邊（Safari 不接受 rt 改成 flex）
+test('籬笆讀 ㄌㄧˊ ㄅㄚ；聲調放在注音右邊的同一層', async () => {
+  const vm = await import('node:vm');
+  const c = { window: {} }; vm.createContext(c); vm.runInContext(read('zhuyin.js'), c);
+  assert.deepEqual([...c.window.zhuyin.readings('籬笆')].map(r => r[1]), ['ㄌㄧˊ', 'ㄅㄚ']);
+  const js = read('zhuyin.js'), css = read('seven.css');
+  assert.match(js, /wrap\.append\(e\)/, '聲調要放進 z-w，不是直接放在 rt');
+  assert.match(css, /ruby\.zy rt \.zw\{display:inline-flex/);
+});

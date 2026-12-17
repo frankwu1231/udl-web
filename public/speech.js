@@ -62,6 +62,23 @@
   function say(text, rate) {
     try { if (!('speechSynthesis' in window)) return null; speechSynthesis.cancel(); const u = utter(text, rate); speechSynthesis.speak(u); return u; } catch { return null; }
   }
+  // 第 39 版：這台裝置的朗讀聲音好不好。natural＝自然語音；basic＝只有系統內建、較像機械音；none＝沒有中文語音
+  function quality() {
+    try { if (!('speechSynthesis' in window)) return 'none'; } catch { return 'none'; }
+    const v = voice();
+    if (!v) return 'none';
+    if (/Natural|Neural|Online|Enhanced|Premium|加強|高品質/i.test(v.name)) return 'natural';
+    return 'basic';
+  }
+  // 給老師看的建議（依裝置）。聲音夠好就回傳空字串
+  function advice() {
+    const q = quality(); if (q === 'natural') return '';
+    const ua = navigator.userAgent || '', ios = /iPad|iPhone|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+    const head = q === 'none' ? '這台裝置找不到中文朗讀語音，按 🔊 可能沒有聲音。' : `這台裝置的朗讀聲音是「${voice()?.name || '系統內建'}」，聽起來比較像機械音。`;
+    if (ios) return head + 'iPad／iPhone 可以到「設定 → 輔助使用 → 朗讀內容 → 聲音 → 中文（台灣）」下載「美佳（加強版）」，下載後重新開啟網頁，網站會自動改用它。';
+    if (/Android/i.test(ua)) return head + '可以改用 Edge 開網站，或到手機的「文字轉語音」設定安裝較自然的中文語音。';
+    return head + '建議改用 Microsoft Edge 開網站，會自動用自然的中文語音（例如曉臻）。';
+  }
   try { speechSynthesis.addEventListener?.('voiceschanged', () => {}); } catch { /* 略過 */ }
-  window.speech = { fix, voice, utter, say, score };
+  window.speech = { fix, voice, utter, say, score, quality, advice };
 })();

@@ -43,3 +43,27 @@ test('所有朗讀都經過共用的讀音修正', () => {
       assert.match(line, /speech|sayFix/, f + ' 有朗讀沒有經過讀音修正');
   for (const p of ['seven.html', 'probe.html']) assert.match(read(p), /zhuyin\.js[^>]*><\/script><script src="speech\.js/, p + ' 要載入 speech.js');
 });
+
+// 第 39 版：判斷這台裝置的朗讀聲音好不好，聲音不好時給老師改善建議
+test('朗讀聲音品質：自然語音不提醒；只有系統語音或沒有中文語音時，依裝置給建議', () => {
+  const run = (voices, ua, touch = 0) => {
+    const c = { window: {}, navigator: { userAgent: ua, maxTouchPoints: touch }, speechSynthesis: { getVoices: () => voices, addEventListener() {} }, SpeechSynthesisUtterance: function () {} };
+    c.window.speechSynthesis = c.speechSynthesis; c.window.navigator = c.navigator; c.window.SpeechSynthesisUtterance = c.SpeechSynthesisUtterance;
+    vm.createContext(c); vm.runInContext(read('zhuyin.js'), c); vm.runInContext(read('speech.js'), c); return c.window.speech;
+  };
+  const win = 'Mozilla/5.0 (Windows NT 10.0) Chrome/120', ipad = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15) Safari/605';
+  let s = run([{ name: 'Microsoft HsiaoChen Online (Natural) - Chinese (Taiwan)', lang: 'zh-TW' }], win);
+  assert.equal(s.quality(), 'natural'); assert.equal(s.advice(), '');
+  s = run([{ name: 'Microsoft Hanhan - Chinese (Traditional, Taiwan)', lang: 'zh-TW' }, { name: 'English', lang: 'en-US' }], win);
+  assert.equal(s.quality(), 'basic'); assert.match(s.advice(), /Hanhan/); assert.match(s.advice(), /Edge/);
+  s = run([{ name: 'Mei-Jia', lang: 'zh-TW' }], ipad, 5);
+  assert.equal(s.quality(), 'basic'); assert.match(s.advice(), /美佳（加強版）/);
+  s = run([{ name: 'Mei-Jia (Enhanced)', lang: 'zh-TW' }], ipad, 5);
+  assert.equal(s.quality(), 'natural');
+  s = run([{ name: 'Samantha', lang: 'en-US' }], win);
+  assert.equal(s.quality(), 'none'); assert.match(s.advice(), /找不到中文朗讀語音/);
+  // 建議文字開了注音也要每個字都有讀音
+  const have = new Set(read('zhuyin.js').match(/const CHARS = '([^']*)'/)[1].split(' ').filter(Boolean).map(e => e[0]));
+  const texts = [run([{ name: 'X', lang: 'zh-TW' }], win).advice(), run([{ name: 'X', lang: 'zh-TW' }], ipad, 5).advice(), run([{ name: 'X', lang: 'zh-TW' }], 'Android').advice(), run([], win).advice()].join('');
+  assert.deepEqual([...new Set((texts.match(/[一-鿿]/g) || []).filter(c => !have.has(c)))], []);
+});
