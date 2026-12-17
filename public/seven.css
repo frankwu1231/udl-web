@@ -162,8 +162,9 @@ html[data-size=xlarge] #app{zoom:1.3}
 ruby.zy{display:inline-flex;align-items:center;vertical-align:middle;margin:0 .04em}
 ruby.zy rt{display:flex;flex-direction:row;align-items:center;justify-content:center;font-size:.55em;padding:0!important;background:none!important;line-height:1;font-weight:normal;margin-left:.08em;color:inherit;font-family:"Microsoft JhengHei","PingFang TC","Noto Sans CJK TC",sans-serif;min-height:2.6em}
 ruby.zy z-b{display:block;padding:0;margin:0}
+ruby.zy rt .zw{display:inline-flex;flex-direction:row;align-items:center;vertical-align:top}
 ruby.zy rt .zc{display:flex;flex-direction:column;align-items:center}
-ruby.zy rt .zt{font-size:1.3em;line-height:1;font-weight:bold;margin-left:.02em;align-self:flex-end;transform:translateY(-.15em)}   /* 第 23 版：聲調放大、放在注音右邊，老師反映看不到 */
+ruby.zy rt .zt{font-size:1.3em;line-height:1;font-weight:bold;margin-left:.02em;align-self:flex-end;transform:translateY(-.35em)}   /* 第 23 版：聲調放大、放在注音右邊，老師反映看不到 */
 ruby.zy rt .zn{order:-1;line-height:.6}
 html.zhuyin-on #app p,html.zhuyin-on #app li,html.zhuyin-on #app legend,html.zhuyin-on #app summary,html.zhuyin-on #app button,html.zhuyin-on #app h1,html.zhuyin-on #app h2,html.zhuyin-on #app label span{line-height:1.9}
 /* 教學階段提示條 */

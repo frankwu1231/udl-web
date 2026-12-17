@@ -327,6 +327,7 @@
       <label class="check"><input id="zhuyin" type="checkbox" ${s.zhuyin ? 'checked' : ''}>國字加注音</label>
       <label>字的大小<select id="textSize"><option value="normal">一般</option><option value="large">大</option><option value="xlarge">特大</option></select></label>
       <label class="check"><input id="contrast" type="checkbox" ${s.contrast ? 'checked' : ''}>高對比配色</label>
+      ${window.speech?.advice?.() ? `<p class="notice voice-tip">🔊 ${esc(window.speech.advice())}（這是指您現在用的這台裝置；學生的平板要在那台上看。）</p>` : ''}
       <button id="applyAll">把以上設定（難度除外）套用到全部活動</button>
 
       ${plugin ? '' : `<h2>${names[id]}的三道題目</h2>
