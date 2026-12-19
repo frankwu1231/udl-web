@@ -138,3 +138,25 @@ test('第 40 版：每題摘要保留舊欄位，新欄位另外寫在最後', (
   assert.deepEqual(header.slice(at), ['請老師次數', '重做同一題', '只看示範或例題']);
   }
 });
+
+test('第 40 版：更早建立的試算表（欄位較少、順序不同）依標題名稱寫入，不會放錯欄', () => {
+  const { book, api, post, clearCache } = load(); api.setup();
+  const sh = book.sheets.get('每題摘要'), late = ['第一次動作秒數', '無效點擊次數', '請老師次數', '重做同一題', '只看示範或例題'];
+  // 正式試算表的樣子：「自己按我卡住了」後面直接是「其他」
+  const old = sh.rows[0].filter(t => !late.includes(t)); assert.equal(old.at(-1), '其他'); assert.equal(old.at(-2), '自己按我卡住了'); assert.equal(old.length, 29);
+  const oldRow = old.map((t, i) => '舊' + i); sh.rows.length = 0; sh.rows.push([...old], [...oldRow]);
+  const got = r => Object.fromEntries(sh.rows[0].map((t, i) => [t, r[i]]));
+  api.setup(); api.setup();
+  assert.deepEqual(sh.rows[0], [...old, ...late]); assert.deepEqual(sh.rows[1], oldRow, '舊資料不動');
+  const a = row('每題摘要', { stuckPressed: 4, steps: 3, firstActionSecs: 8.5, deadClicks: 3, askTeacher: 2, again: '否', watched: '是', classCode: 'ABC' });
+  post({ key: 'field-2026', rows: [a] }); clearCache(); post({ key: 'field-2026', rows: [a] });
+  assert.equal(sh.rows.length, 3, '重送不會重複');
+  const d = got(sh.rows[2]);
+  assert.deepEqual([d['紀錄編號'], d['自己按我卡住了'], d['步數'], ...late.map(t => d[t])], [a.rid, 4, 3, 8.5, 3, 2, '否', '是']);
+  assert.deepEqual(JSON.parse(d['其他']), { classCode: 'ABC' });
+  // 沒有重新執行 setup、老師在中間自己加了一欄，也不會錯位
+  const ob = book.sheets.get('教師觀察'), head = ob.rows[0].filter(t => !['教學階段', '研究階段'].includes(t)); head.splice(7, 0, '我的備註'); ob.rows.length = 0; ob.rows.push(head);
+  post({ key: 'field-2026', rows: [row('教師觀察', { note: '舉手', mode: 'self', tag: '分心' })] });
+  const o = Object.fromEntries(ob.rows[0].map((t, i) => [t, ob.rows[1][i]]));
+  assert.deepEqual([o['實際行為'], o['教學階段'], o['快速紀錄'], o['我的備註'], o['學生代號']], ['舉手', 'self', '分心', '', 'T01-S01']);
+});

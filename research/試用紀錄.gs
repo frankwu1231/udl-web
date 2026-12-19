@@ -45,20 +45,27 @@ function recordColumns(name) {
 function setup() {
   const book = SpreadsheetApp.getActiveSpreadsheet();
   for (const name of Object.keys(SHEETS)) header(book, name, recordColumns(name).map(c => c[1]));
-  header(book, '代號表', CODEBOOK);
+  if (!heads(header(book, '代號表', [])).length) header(book, '代號表', CODEBOOK);   // 老師自己填的表，有標題就不動
   header(book, '學生摘要', []); header(book, '教師摘要', []); header(book, '學生問卷', []);
   return '完成：' + book.getName();
 }
+// 舊表的欄位可能比較少、順序也不同：只把缺的標題接在最右邊，原有標題和資料都不動。
 function header(book, name, titles) {
   const sh = book.getSheetByName(name) || book.insertSheet(name);
-  if (titles.length && sh.getLastRow() === 0) { room(sh, 1, titles.length); sh.getRange(1, 1, 1, titles.length).setValues([titles]).setFontWeight('bold'); sh.setFrozenRows(1); }
-  else if (name === '每題摘要' && titles.length) {
-    room(sh, 1, titles.length);
-    // 「其他」後面缺哪幾欄就補哪幾欄；前面的標題和舊資料都不動
-    const from = titles.indexOf(OTHER), now = sh.getRange(1, from + 1, 1, titles.length - from).getValues()[0];
-    if (now[0] === OTHER) titles.slice(from).forEach((t, i) => { if (!now[i]) sh.getRange(1, from + 1 + i).setValues([[t]]).setFontWeight('bold'); });
-  }
+  if (!titles.length) return sh;
+  const now = heads(sh), add = titles.filter(t => !now.includes(t));
+  if (!add.length) return sh;
+  room(sh, 1, now.length + add.length);
+  sh.getRange(1, now.length + 1, 1, add.length).setValues([add]).setFontWeight('bold');
+  if (!now.length) sh.setFrozenRows(1);
   return sh;
+}
+// 這張表第 1 列實際的標題（到最後一個有字的欄位）
+function heads(sh) {
+  if (sh.getLastRow() === 0) return [];
+  const row = sh.getRange(1, 1, 1, sh.getMaxColumns()).getValues()[0].map(v => String(v).trim());
+  while (row.length && !row[row.length - 1]) row.pop();
+  return row;
 }
 // 新工作表預設只有 1000 列、26 欄；寫入前先補足，不然超過範圍會寫不進去
 function room(sh, lastRow, lastCol) {
@@ -113,10 +120,12 @@ function doPost(e) {
     for (const [name, list] of Object.entries(bySheet)) {
       const cols = recordColumns(name), known = new Set(cols.map(c => c[0]).concat('sheet'));
       const sh = header(book, name, cols.map(c => c[1])), have = savedIds(sh);
+      // 依表上的標題名稱放資料，不依程式裡的順序；老師自己加的欄位留空白
+      const top = heads(sh), place = top.map((t, i) => top.indexOf(t) === i ? cols.find(c => c[1] === t) : null);
       const values = list.filter(r => !have.has(r.rid.slice(0, 40))).map(r => {
         const extra = Object.fromEntries(Object.entries(r).filter(([k]) => !known.has(k)));
         const other = Object.keys(extra).length ? JSON.stringify(extra) : '';
-        return cols.map(([k]) => safe(k === null ? other : k === 'rid' ? r.rid.slice(0, 40) : r[k]));
+        return place.map(c => !c ? '' : safe(c[0] === null ? other : c[0] === 'rid' ? r.rid.slice(0, 40) : r[c[0]]));
       });
       if (!values.length) continue;
       const start = sh.getLastRow() + 1;
