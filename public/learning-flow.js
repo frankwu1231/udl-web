@@ -11,7 +11,20 @@
     const list = aidOptions[k];
     if (!list) return `<label class="check"><input type="checkbox" id="${k}" ${s[k] ? 'checked' : ''}> ${label}</label>`;
     return `<label>${label}<select id="${k}">${list.map(v => `<option value="${v}"${s[k] === v ? ' selected' : ''}>${({ off: '關閉', times: '九九表', add: '連加條' })[v] || (v ? v + ' 題' : '關閉')}</option>`).join('')}</select></label>`;
-  }).join('') + '<p class="subtle">自己挑戰和混合複習只在「這次做幾題」設為固定題數時生效，選「不限」時不生效。</p>';
+  }).join('') + '<p class="subtle">自己挑戰和混合複習只在「這次做幾題」設為固定題數時生效，選「不限」時不生效。</p><p id="aidPlan" class="subtle" role="status"></p>';
+  // 第 40 版：先告訴老師這次實際會有哪些題，避免題數少時沒有「一起做」和複習。
+  function aidPlan(goal, { paperLast = 0, mixReview = 0, modeLadder = false }) {
+    if (!goal || !(paperLast || mixReview)) return '';
+    const normal = goal - Math.min(paperLast, goal), review = Math.min(mixReview, Math.floor(normal / 2));
+    const missing = modeLadder && normal < 3 ? (normal < 1 ? '沒有一般題可以示範' : normal < 2 ? '學生不會練到「一起做」和「自己做」' : '學生不會練到「自己做」') : '';
+    const tips = [missing, mixReview && !review && '一般題不到 2 題，不會出現複習題'].filter(Boolean);
+    return `這次 ${goal} 題：一般題 ${normal} 題、自己挑戰 ${goal - normal} 題，另外複習最多 ${review} 題。` + (tips.length ? `${tips.join('；')}。建議增加題數，或把自己挑戰改少。` : '');
+  }
+  function bindAidPlan() {
+    const $ = id => document.getElementById(id), goal = $('lessonGoal') || $('goalCount'), ids = ['paperLast', 'mixReview', 'modeLadder'];
+    const draw = () => { if ($('aidPlan') && goal) $('aidPlan').textContent = aidPlan(Number(goal.value), readAids()); };
+    [goal, ...ids.map($)].forEach(el => el?.addEventListener('change', draw)); draw();
+  }
   const readAids = () => Object.fromEntries(Object.keys(aidLabels).map(k => {
     const el = document.getElementById(k);
     return [k, el.type === 'checkbox' ? el.checked : k === 'calcAid' ? el.value : Number(el.value)];
@@ -157,5 +170,5 @@
     }));
   }
 
-  window.learningFlow = { defaults, aidLabels, aidForm, readAids, SIMPLE_ITEMS, PROFILES, profileDiff, OPTIONAL, METHODS, MODES, SRL_ASK, LESSON_GOALS, randomProblem, settings, pages, active, hasActivity, targetInPlan, unitInReflect, valid, shuffle, preset };
+  window.learningFlow = { defaults, aidLabels, aidForm, readAids, aidPlan, bindAidPlan, SIMPLE_ITEMS, PROFILES, profileDiff, OPTIONAL, METHODS, MODES, SRL_ASK, LESSON_GOALS, randomProblem, settings, pages, active, hasActivity, targetInPlan, unitInReflect, valid, shuffle, preset };
 })();

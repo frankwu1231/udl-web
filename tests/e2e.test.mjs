@@ -500,7 +500,7 @@ test('動畫示範：第 3 層提示出現「看示範影片」，播放分步�
   await page.click('[data-video="1"]');
   await page.waitForSelector('#videoSlot1 .sd-stage');
   await page.waitForFunction(() => /拿一片一樣大的三角形/.test(document.querySelector('#videoSlot1 .sd-caption').textContent), null, { timeout: 8000 });
-  await page.waitForSelector('#videoSlot1 .sd-end:not([hidden])', { timeout: 30000 });
+  await page.waitForSelector('#videoSlot1 .sd-end:not([hidden])', { timeout: 60000 });
   assert.ok(await page.$('#videoSlot1 .sd-chip.on'), '示範最後選了答案');
   const rec = await page.evaluate(() => JSON.parse(sessionStorage.getItem('area-records-v16')).filter(r => /示範影片/.test(r.event)).map(r => r.event + '/' + r.source));
   assert.deepEqual(rec, ['看示範影片/動畫示範', '看完示範影片/動畫示範']);
@@ -3306,7 +3306,7 @@ test('第 40 版：八種紙本題的圖、答案與單位，沒有 paper 不替
 test('第 40 版：無合格前置活動時跳過複習，示範播放結束後提示換你做，第二題不重播', { skip: skip || !distReady }, async () => {
   const p = await act('mixAP', { lessonGoal: 3, mixReview: 2, demoFirst: true, mode: 'demo', buddy: false,
     __map: { assigned: ['compare','mixAP','square'] } }), { page } = p;
-  await page.waitForSelector('#videoSlot0 .sd-end:not([hidden])', { timeout: 25000 });
+  await page.waitForSelector('#videoSlot0 .sd-end:not([hidden])', { timeout: 60000 });
   assert.match(await p.text('#videoSlot0 .sd-end'), /換你做做看/);
   for (let i = 0; i < 2; i++) {
     if (i) assert.equal(await page.$('.video-slot'), null);
@@ -3347,6 +3347,7 @@ test('第 40 版：最少協助逐層給提示、示範、答錯再請老師，�
     if (video !== 'off') {
       await page.waitForSelector('#videoSlot0 .sd-play');
       assert.equal(await page.$('[data-stuck-pick="teacher"]'), null);
+      await page.waitForSelector('#videoSlot0 .sd-end:not([hidden])', { timeout: 90000 });   // 第 1 輪複測：看完示範再答錯，才提供請老師
       await p.choose('target', 'border'); await p.check(); await page.click('#stuck0');
     } else assert.equal(await page.$('.video-slot'), null);
     assert.deepEqual(await page.$$eval('[data-stuck-pick]', xs => xs.map(x => x.dataset.stuckPick)), ['teacher', 'rest']);
@@ -3513,4 +3514,99 @@ test('第 40 版：複合圖形用自己填的長寬連加，分塊後才合計�
   await q.choose('judge', per ? 'per' : 'area'); await q.check(); await q.next(); await q.page.click('.calc-toggle');
   assert.equal(await q.text('[data-add]'),per ? '再加一條邊' : '再加一排');
   assert.deepEqual(q.errors, []); await q.page.context().close();
+});
+
+// ---------- 第 40 版第 1 輪複測修正 ----------
+test('第 40 版複測：示範沒播完就答錯，先重播示範，第二次後才提供請老師', { skip: skip || !distReady }, async () => {
+  const p = await student('rectangle', { video: 'hint', leastPrompt: true, buddy: false, fading: false }), { page } = p;
+  await p.start(); for (let i = 0; i < 4; i++) await page.click('#stuck0');
+  await page.waitForSelector('#videoSlot0 .sd-play'); await p.choose('target', 'border'); await p.check();
+  await page.click('#stuck0'); assert.equal(await page.$('[data-stuck-pick="teacher"]'), null, '示範沒播完，不跳到請老師');
+  await page.waitForSelector('#videoSlot0 .sd-play');
+  await page.click('#stuck0'); assert.ok(await page.$('[data-stuck-pick="teacher"]'), '示範開過兩次，提供請老師');
+  assert.deepEqual((await read40(page)).filter(r => r.event === '卡住時選擇').map(r => r.ladder), [1, 2, 3, 4, 4, 5]);
+  assert.deepEqual(p.errors, []); await page.context().close();
+});
+
+test('第 40 版複測：再做一次這題保留原題、不多算題數，挑戰與複習不會插進來', { skip: skip || !distReady }, async () => {
+  const p = await student('mixAP', { lessonGoal: 3, paperLast: 2, mixReview: 2, buddy: false, fading: false, __map: { assigned: ['tile', 'perimeter', 'mixAP'] } }), { page } = p;
+  const prompt = () => page.$eval('.lesson-prompt', el => { const c = el.cloneNode(true); c.querySelectorAll('rt,.say').forEach(x => x.remove()); return c.textContent; });
+  const solve = async () => {
+    const q = await prompt(), per = /周長|一圈/.test(q), [a, b = a] = q.match(/\d+/g).map(Number), scale = q.includes('公尺') ? 'm' : 'cm';
+    await p.choose('judge', per ? 'per' : 'area'); await p.check(); await p.next();
+    await p.choose('formula', per ? 'sum' : 'area'); await page.fill('#answer', String(per ? 2 * (a + b) : a * b)); await p.check(); await p.next();
+    await p.choose('unit', per ? scale : scale + '2'); await p.check(); await p.next(); return q;
+  };
+  await p.start(); const first = await solve();
+  await p.choose('reason', 'alone'); await p.choose('nextMethod', 'mark'); await page.click('#retry');
+  assert.equal(await page.$('#paper'), null); await p.start(); assert.equal(await solve(), first, '重做是同一題');
+  await finish40(p); await page.waitForSelector('#paper[data-review="false"]');
+  assert.match(await page.$eval('.lesson-goal', e => { const c = e.cloneNode(true); c.querySelectorAll('rt,.say').forEach(x => x.remove()); return c.textContent; }), /第 2／3/);
+  assert.deepEqual(p.errors, []); await page.context().close();
+});
+
+test('第 40 版複測：周長與面積示範不會切斷自己的開場句', { skip: skip || !distReady }, async () => {
+  const { page } = await act('perimeter', { video: 'always' });
+  const cuts = await page.evaluate(async () => {
+    let now = null, cut = [];
+    window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
+    speechSynthesis.getVoices = () => [{ lang: 'zh-TW', name: '測試中文' }];
+    speechSynthesis.cancel = () => { if (now) { cut.push(now.text); now = null; } };
+    speechSynthesis.speak = u => { if (now) cut.push(now.text); now = u; setTimeout(() => { if (now === u) { now = null; u.onend?.(); } }, 700); };
+    const run = (id, step) => new Promise(done => {
+      const host = document.createElement('div'); document.body.append(host);
+      const scenes = areaActs.demoScenes(areaActs.get(id), step, 'easy', {}, null);
+      stepDemo.mount(host, { type: id, step, settings: {}, dims: [3, 2], scenes, onEvent: e => { if (e === 'end') { host.remove(); done(); } } }).play();
+    });
+    await run('perimeter', 1); await run('perimeter', 2); await run('samePerimeter', 2);
+    return cut;
+  });
+  assert.deepEqual(cuts, []); await page.context().close();
+});
+
+test('第 40 版複測：老師影片不能自動播放時，提示自己按，朗讀不會一直等', { skip: skip || !distReady }, async () => {
+  const p = await student('rectangle', { demoFirst: true, autoRead: true, video: 'always', buddy: false, fading: false }, undefined, { init: voice40 }), { page } = p;
+  await page.route('**/api/lessons*', async route => { const r = await route.fetch(), d = await r.json(); d.config.rectangle.videos = { 0: 'blocked-demo' }; await route.fulfill({ response: r, json: d }); });
+  await page.reload(); await page.waitForSelector('#start');
+  await page.evaluate(() => {
+    window.areaVideoSrc = async () => 'data:video/mp4;base64,AAAA';
+    HTMLMediaElement.prototype.play = () => Promise.reject(new DOMException('blocked', 'NotAllowedError'));
+    Object.defineProperty(HTMLMediaElement.prototype, 'src', { configurable: true, set() {}, get() { return ''; } });
+  });
+  await p.start(); await page.waitForSelector('.video-blocked');
+  assert.equal(await page.$('[data-auto-playing]'), null); await page.waitForFunction(() => window.lines40.length === 1);
+  assert.deepEqual(p.errors, []); await page.context().close();
+});
+
+test('第 40 版複測：只開精簡畫面時保留原有說明，加開自動朗讀才再精簡', { skip: skip || !distReady }, async () => {
+  for (const autoRead of [false, true]) {
+    const p = await student('square', { simple: true, autoRead, buddy: false, fading: false }), { page } = p;
+    await p.start();
+    assert.equal(await page.evaluate(() => document.documentElement.classList.contains('area-simple')), autoRead);
+    assert.equal(await page.locator('.lock-reason:visible').count() > 0, !autoRead);
+    await page.context().close();
+  }
+});
+
+test('第 40 版複測：3-2 先判斷後改問要找什麼；手機上 2-3 兩圖上下排；教師頁先說明題目組合', { skip: skip || !distReady }, async () => {
+  const { page } = await act('inverse', { judgeFirst: true });
+  const legends = await page.$$eval('.answer legend', xs => xs.map(x => { const c = x.cloneNode(true); c.querySelectorAll('rt,.say').forEach(e => e.remove()); return c.textContent; }));
+  assert.deepEqual(legends, ['題目已經告訴你什麼？', '答案的單位是？', '接下來要找什麼？']);
+  const boxes = async width => { await page.setViewportSize({ width, height: 844 }); return page.evaluate(() => {
+    const d = document.createElement('div'); d.style.width = '340px'; document.body.append(d);
+    const pl = areaActs.get('samePerimeter'), problem = pl.makeProblem('challenge', 2);
+    d.innerHTML = pl.steps[1].figure({ problem, state: {}, hint: () => 1 });
+    const svg = d.querySelector('svg').getBoundingClientRect(), r = [0, 1].map(i => d.querySelector('.per-' + i).getBoundingClientRect());
+    const inside = [...d.querySelectorAll('text')].every(t => { const b = t.getBoundingClientRect(); return b.left >= svg.left && b.right <= svg.right && b.top >= svg.top && b.bottom <= svg.bottom; });
+    const out = { stacked: r[1].top >= r[0].bottom, beside: r[1].left >= r[0].right, inside, size: d.querySelector('.ac-len').getBoundingClientRect().height }; d.remove(); return out; }); };
+  const wide = await boxes(1024), phone = await boxes(390);
+  assert.ok(wide.beside && wide.inside && phone.stacked && phone.inside); assert.ok(phone.size > wide.size * 1.2, '手機標籤變大');
+  const plans = await page.evaluate(() => [[5, 2], [3, 2], [3, 1], [0, 2]].map(([g, paperLast]) => learningFlow.aidPlan(g, { paperLast, mixReview: 2, modeLadder: true })));
+  assert.match(plans[0], /一般題 3 題、自己挑戰 2 題，另外複習最多 1 題。$/); assert.match(plans[1], /一般題 1 題.*「一起做」和「自己做」.*不會出現複習題/);
+  assert.match(plans[2], /一般題 2 題.*最多 1 題。學生不會練到「自己做」/); assert.equal(plans[3], '');
+  await page.context().close();
+  const teacher = await browser.newPage(); await teacher.goto(base + '/teacher.html'); await teacher.waitForSelector('#aidPlan', { state: 'attached' });
+  await teacher.click('[data-profile="mid"]'); assert.match(await teacher.textContent('#aidPlan'), /這次 5 題：一般題 3 題/);
+  await teacher.evaluate(() => { const g = document.querySelector('#lessonGoal'); g.value = '3'; g.dispatchEvent(new Event('change', { bubbles: true })); });
+  assert.match(await teacher.textContent('#aidPlan'), /這次 3 題：一般題 1 題/); await teacher.close();
 });

@@ -651,9 +651,11 @@
     }
     const history = records.filter(r => r.cycle === cycle && r.actId === type && r.activity === s + 1);
     const requested = history.findLastIndex(r => r.event === '卡住時選擇' && r.ladder === 4);
-    const demo = history.findLastIndex(r => r.event === '看示範影片');
+    const demo = history.findLastIndex(r => r.event === '看完示範影片');
+    // 影片播不完（停止、收起、裝置不能播）時不能一直卡在示範，第二次開示範後就提供請老師。
+    const replayed = history.filter(r => r.event === '卡住時選擇' && r.ladder === 4).length >= 2;
     const wrongAfter = requested >= 0 && demo > requested && history.slice(demo + 1).some(r => r.event === '步驟檢核' && !r.correct);
-    if (settings.video !== 'off' && !wrongAfter) return stuckPick(s, 'video');
+    if (settings.video !== 'off' && !wrongAfter && !replayed) return stuckPick(s, 'video');
     stuckOpen = s;
     log('卡住時選擇', { activity: s + 1, choice: '請老師或休息', ladder: 5 });
     rerenderKeep(); $('stuckPanel' + s)?.querySelector('button')?.focus();
@@ -1026,8 +1028,15 @@
     v.onerror = () => animate('老師的影片暫時不能播放，先看動畫示範。');
     v.onplay = () => played('老師的影片');
     v.onended = () => { slot.querySelector('.sd-end').hidden = false; ended('老師的影片'); };
+    // 第 40 版：裝置擋下自動播放時，請學生自己按，不讓後面的示範和讀題一直等。
+    const blocked = e => {
+      if (!slot.isConnected || e?.name !== 'NotAllowedError') return;
+      auto = false; delete slot.dataset.autoPlaying;
+      v.insertAdjacentHTML('beforebegin', '<p class="subtle video-blocked" role="status">按 ▶ 看老師的示範。</p>');
+      playNextDemo(); readWhenReady();
+    };
     if (settings.rate === 'slow') v.playbackRate = 0.75;
-    videoSrc(id).then(src => { if (!slot.isConnected) return; if (!src) return animate('老師的影片暫時不能播放，先看動畫示範。'); v.src = src; if (autoplay) v.play().catch(() => {}); }).catch(() => animate('老師的影片暫時不能播放，先看動畫示範。'));
+    videoSrc(id).then(src => { if (!slot.isConnected) return; if (!src) return animate('老師的影片暫時不能播放，先看動畫示範。'); v.src = src; if (autoplay) v.play().catch(blocked); }).catch(() => animate('老師的影片暫時不能播放，先看動畫示範。'));
   }
 
   // ---------- 老師示範：自動做完一步（不算答錯） ----------
@@ -1431,17 +1440,17 @@
         if (next) index = (index + 1) % 3; else keepProblem = true;
         cycle++;
         if (guided()) stageIndex++;
-        if (scheduled()) run.normal++;
+        if (scheduled() && next) run.normal++;   // 第 40 版：「再做一次這題」還是同一題，不多算題數
         // 回學習地圖：小老師小方的題末對照做完才離開
         if (toMap) { const go = () => { location.href = mapUrl(); }; if (tutorWait) tutorThen = go; else go(); return; }
         const doneCount = records.filter(x => x.event === '整題完成').length;
         if (scheduled()) {
           const go = () => {
-            advanceLesson(true);
+            if (next) advanceLesson(true); else { startQuestion(); focus(); }
             if (settings.rest && doneCount % settings.rest === 0 && phase !== 'summary') openRest('time');
           };
           if (tutorWait) {
-            run.pending = true; saveDraft();
+            run.pending = next ? 'next' : 'retry'; saveDraft();
             tutorThen = () => { delete run.pending; go(); };
           } else go();
           return;
@@ -1710,7 +1719,7 @@
       ${settings.ai ? `${button('aiSummary', '請 AI 整理本題紀錄')}<p id="aiSummaryText" class="notice" role="status">只使用點擊次數，不傳送教師筆記。</p>` : ''}
       <p>目前 ${records.length} 筆紀錄（含其他圖形）；換圖形、重新整理都會保留，關掉這個分頁才會清除，請在課後下載。</p>${button('clearRecords', '清除本分頁紀錄（換下一位學生時）')}<p id="clearMsg" role="status"></p>${button('export', '下載 CSV', 'primary')}<p id="exportResult" role="status"></p>`;
     $('support').value = settings.support; $('response').value = response; $('mode').value = settings.mode; $('studyPhase').value = studyPhase;
-    if ($('videoWhen')) { $('videoWhen').value = settings.video || 'hint'; $('goalCount').value = String(settings.lessonGoal || 0); if ($('flowSel')) $('flowSel').value = settings.flow === 'three' ? 'three' : 'seven'; toolInit = researchFields(); }
+    if ($('videoWhen')) { $('videoWhen').value = settings.video || 'hint'; $('goalCount').value = String(settings.lessonGoal || 0); F.bindAidPlan(); if ($('flowSel')) $('flowSel').value = settings.flow === 'three' ? 'three' : 'seven'; toolInit = researchFields(); }
     $('apply').onclick = async () => {
       const R = researchOn(), msg = t => { $('applyMsg').textContent = t; $('applyMsg').hidden = !t; };
       const next = { support: $('support').value, ...(type ? { mode: $('mode').value } : {}) };
@@ -1858,7 +1867,7 @@
   function applySimple() {
     const root = document.documentElement, on = !!type && settings.simple !== false;
     root.classList.toggle('simple', on);
-    root.classList.toggle('area-simple', on && ACT.pkgOf(type)?.id === 'area');
+    root.classList.toggle('area-simple', on && settings.autoRead && ACT.pkgOf(type)?.id === 'area');
     for (const k of F.SIMPLE_ITEMS) root.classList.toggle('show-' + k, !on || (settings.simpleShow || []).includes(k));
   }
   function setAid(k, v) { const p = aidPrefs(); p[k] = v; try { sessionStorage.setItem(AID_KEY, JSON.stringify(p)); } catch { /* 略過 */ } applyReading(); if (type) log('閱讀輔助', { activity: step(), aid: k, value: String(v) }); }
@@ -1964,7 +1973,11 @@
         if (!resumed && scheduled() && paperCount() === settings.lessonGoal) return advanceLesson();
       }
       // 第 40 版：題末對照期間重整，前一題已記錄完成，不可再次提交反思。
-      if (resumed && run.pending) { delete run.pending; return advanceLesson(true); }
+      if (resumed && run.pending) {
+        const again = run.pending === 'retry'; delete run.pending;
+        if (!again) return advanceLesson(true);
+        keepProblem = true; startQuestion(); return focus();
+      }
       if (resumed && phase !== 'summary') log('重新整理後接著做', { activity: extended() ? step() : page + 1 });
       render();
     } catch (error) { shell('教材暫時無法載入', `<p>${esc(error.message)}</p><a href="/">返回入口</a>`); }

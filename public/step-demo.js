@@ -113,6 +113,9 @@
       finger.style.top = (p.y - r.top - stage.clientTop - 4) + 'px';
       finger.classList.add('show');
     }
+    // 第 40 版：自己會換字幕、發聲的動作，先等這一段的開場句唸完，不切斷前一句。
+    let opening = null;
+    const opened = async t => { await opening; if (!alive(t)) throw STOP; };
     const P = {
       async sideStart() { atSide($('.sd-pfig .side-top') || $('.sd-pfig .ac-side'), false); await pause(650 * k()); },
       async traceSides(order, opts = {}) {
@@ -120,6 +123,7 @@
         const terms = [], ms = 600 * k(), t = token;
         const sum = document.createElement('p');
         if (opts.sum) { sum.className = 'sd-sum'; root.appendChild(sum); }
+        if (opts.walk || opts.sum) await opened(t);
         for (const side of order) {
           const path = group.querySelector('.side-' + side), label = group.querySelector('.len-' + side);
           atSide(path, false);
@@ -151,6 +155,7 @@
       async lightRows(sel, w, h, name) {
         const cells = P.els('.sd-pfig ' + sel), t = token;
         const line = `${name ? name + '：' : ''}一排 ${w} 格，有 ${h} 排。`;
+        await opened(t);
         $('.sd-caption').textContent = line;
         const voiceDone = speak(line, t);
         for (let i = 0; i < h; i++) {
@@ -271,7 +276,7 @@
         at = i; const sc = scenes[i]; render(sc);
         const sayText = typeof sc.say === 'function' ? sc.say() : sc.say;
         $('.sd-caption').textContent = sayText; $('.sd-count').textContent = `第 ${i + 1}／${scenes.length} 段`;
-        try { await Promise.all([speak(sayText, t), (async () => { await pause(250); await sc.act(P); })()]); } catch (e) { if (e !== STOP) throw e; return; }
+        try { opening = speak(sayText, t); await Promise.all([opening, (async () => { await pause(250); await sc.act(P); })()]); } catch (e) { if (e !== STOP) throw e; return; }
         if (!alive(t)) return;
         await wait(slow ? 1400 : 450);
       }

@@ -104,7 +104,7 @@
       { title: '鋪鋪看', ids: ['tiles'], hints: ['點一個空的位置，放一塊小方塊。', '看看還有沒有空的地方（閃爍的地方）。', '從左上開始，一排一排鋪，鋪到沒有空隙。'],
         think: '老師從左上開始，一排一排鋪。', together: '一起鋪：一塊一塊放，不要留空。',
         figure: ctx => tileFig(ctx, { clickable: true, pulse: ctx.hint(1) >= 2 }),
-        answer: ctx => { const [w, h] = ctx.problem.size, n = (ctx.state.tiles || []).length; return `<p data-read data-say>${ctx.settings?.simple ? '點空格鋪方塊，再點就拿掉。' : '點長方形裡空的位置，放一塊小方塊。再點一次可以拿掉。'}</p><p class="ac-tally" role="status" data-read data-say>已經鋪了 <b>${n}</b> 塊${n < w * h ? `，還有 <b>${w * h - n}</b> 個空位` : '，鋪滿了'}。</p>${n < w * h ? '<div class="actions"><button type="button" id="tileRow" class="primary-soft">鋪滿下一排</button></div>' : ''}`; },
+        answer: ctx => { const [w, h] = ctx.problem.size, n = (ctx.state.tiles || []).length; return `<p data-read data-say>${U.brief(ctx) ? '點空格鋪方塊，再點就拿掉。' : '點長方形裡空的位置，放一塊小方塊。再點一次可以拿掉。'}</p><p class="ac-tally" role="status" data-read data-say>已經鋪了 <b>${n}</b> 塊${n < w * h ? `，還有 <b>${w * h - n}</b> 個空位` : '，鋪滿了'}。</p>${n < w * h ? '<div class="actions"><button type="button" id="tileRow" class="primary-soft">鋪滿下一排</button></div>' : ''}`; },
         bind: ctx => {
           document.querySelectorAll('#figure1 [data-tile-at]').forEach(el => el.onclick = () => { const t = ctx.state.tiles = ctx.state.tiles || [], k = el.dataset.tileAt, i = t.indexOf(k); if (i >= 0) t.splice(i, 1); else t.push(k); ctx.invalidate(1); ctx.rerender(); });
           // 第 25 版：一次鋪一排，跳來跳去點的學生可以改用這個
@@ -401,9 +401,10 @@
   const SAME = { easy: [[[5, 1], [3, 3]], [[4, 2], [5, 1]], [[4, 1], [3, 2]]], standard: [[[6, 2], [4, 4]], [[5, 3], [6, 2]], [[7, 1], [4, 4]]], challenge: [[[6, 1], [3, 2], 'area'], [[8, 1], [4, 2], 'area'], [[9, 1], [3, 3], 'area']] };
   function sameFig(ctx, opts = {}) {
     if (opts.per) {
-      const [a, b] = ctx.problem.rects, level = ctx.hint(1), offset = a[0] + 5;
-      const extra = [a, b].map((size, i) => `<g class="per-${i}" transform="translate(${i * offset * U40} 0)"><text x="0" y="-43" class="ac-tag">${i ? 'B' : 'A'}</text>${sidePaths(size, [], { all: true, pulse: level >= 2 })}</g>`).join('');
-      return gridSVG({ cols: offset + b[0], rows: Math.max(a[1], b[1]), lines: false, padX: 96, pad: 72, extra, aria: `長方形 A：${a[0]} 公分、${a[1]} 公分；長方形 B：${b[0]} 公分、${b[1]} 公分` }) + (level >= 3 ? sumHint(a, 'A：') + sumHint(b, 'B：') : '');
+      const [a, b] = ctx.problem.rects, level = ctx.hint(1), offset = a[0] + 5, gapY = a[1] + 4;
+      const stack = window.innerWidth < 600;   // 第 40 版：手機直向改成上下排，標籤才看得清楚
+      const extra = [a, b].map((size, i) => `<g class="per-${i}" transform="translate(${stack ? 0 : i * offset * U40} ${stack ? i * gapY * U40 : 0})"><text x="0" y="-43" class="ac-tag">${i ? 'B' : 'A'}</text>${sidePaths(size, [], { all: true, pulse: level >= 2 })}</g>`).join('');
+      return gridSVG({ cols: stack ? Math.max(a[0], b[0]) : offset + b[0], rows: stack ? gapY + b[1] : Math.max(a[1], b[1]), lines: false, padX: 96, pad: 72, extra, aria: `長方形 A：${a[0]} 公分、${a[1]} 公分；長方形 B：${b[0]} 公分、${b[1]} 公分` }) + (level >= 3 ? sumHint(a, 'A：') + sumHint(b, 'B：') : '');
     }
     const [a, b] = ctx.problem.rects, gap = 2, cols = a[0] + gap + b[0], rows = Math.max(a[1], b[1]);
     const cells = [...rectCells(a[0], a[1]).map(c => ({ x: c[0], y: c[1], cls: 'ac-a' })), ...rectCells(b[0], b[1], a[0] + gap).map(c => ({ x: c[0], y: c[1], cls: 'ac-b' }))];

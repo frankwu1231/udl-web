@@ -33,13 +33,13 @@
     steps: [
       { title: '題目知道什麼', ids: ['known'], hints: ['再讀一次題目，找出數字。', '題目告訴你面積，還有什麼？', ''].map(h => h || '知道面積，要找另一條邊。'),
         think: '老師想：題目告訴我面積，要找邊長。', together: '一起找：題目給了哪些數字？',
-        answer: ctx => `${ctx.settings?.judgeFirst ? '' : `<p class="lesson-prompt" data-read data-say>${esc(ctx.problem.prompt)}</p>`}${ctx.choice('known', '題目告訴你什麼？', ctx.problem.square ? [['area', '面積，要找邊長'], ['side', '邊長，要找面積'], ['per', '周長']] : [['area', '面積和長，要找寬'], ['two', '長和寬，要找面積'], ['per', '周長']])}`,
-        check: ctx => !ctx.answers.known ? { code: 'known', msg: '選一個答案。' } : ctx.answers.known === 'area' ? null : { code: 'known', msg: '題目說「面積是……」，所以面積已經知道了。' },
+        answer: ctx => `${ctx.settings?.judgeFirst ? '' : `<p class="lesson-prompt" data-read data-say>${esc(ctx.problem.prompt)}</p>`}${ctx.settings?.judgeFirst ? ctx.choice('known', '接下來要找什麼？', ctx.problem.square ? [['area', '邊長'], ['side', '面積'], ['per', '周長']] : [['area', '寬'], ['two', '長'], ['per', '周長']]) : ctx.choice('known', '題目告訴你什麼？', ctx.problem.square ? [['area', '面積，要找邊長'], ['side', '邊長，要找面積'], ['per', '周長']] : [['area', '面積和長，要找寬'], ['two', '長和寬，要找面積'], ['per', '周長']])}`,
+        check: ctx => !ctx.answers.known ? { code: 'known', msg: '選一個答案。' } : ctx.answers.known === 'area' ? null : { code: 'known', msg: ctx.settings?.judgeFirst ? (ctx.problem.square ? '再讀一次題目：面積已經知道，要找邊長。' : '再讀一次題目：面積和長已經知道，要找寬。') : '題目說「面積是……」，所以面積已經知道了。' },
         solve: ctx => { ctx.answers.known = 'area'; }, say: () => '題目告訴我們面積，要找邊長。' },
       { title: '排排看', ids: ['rows'], hints: ['按「加一排」，看看一共幾格。', '一共的格數要剛好等於面積。', '格數太少就加一排，太多就拿掉一排。'],
         think: '老師一排一排加上去，加到格數剛好等於面積。', together: '一起排：再加一排，一共幾格？',
         figure: ctx => invFig(ctx),
-        answer: ctx => `<p data-read data-say>${ctx.problem.square ? '按按鈕讓正方形變大或變小。' : ctx.settings?.simple ? `每排 ${ctx.problem.a} 格，加到和面積一樣。` : `一排有 ${ctx.problem.a} 格。按按鈕加一排或拿掉一排。`}</p>
+        answer: ctx => `<p data-read data-say>${ctx.problem.square ? '按按鈕讓正方形變大或變小。' : U.brief(ctx) ? `每排 ${ctx.problem.a} 格，加到和面積一樣。` : `一排有 ${ctx.problem.a} 格。按按鈕加一排或拿掉一排。`}</p>
           <div class="actions">${btn('lessRow', ctx.problem.square ? '➖ 變小' : '➖ 拿掉一排')}${btn('moreRow', ctx.problem.square ? '➕ 變大' : '➕ 加一排')}</div>
           <p class="ac-big" data-read data-say>現在一共 ${invTotal(ctx)} 格，要剛好 ${ctx.problem.area} 格。</p>`,
         bind: ctx => { const ch = d => { ctx.state.n = Math.max(1, Math.min(10, (ctx.state.n || 1) + d)); ctx.answers.rows = String(ctx.state.n); ctx.invalidate(1); ctx.rerender(); }; const m = document.getElementById('moreRow'), l = document.getElementById('lessRow'); if (m) m.onclick = () => ch(1); if (l) l.onclick = () => ch(-1); },
@@ -178,7 +178,7 @@
       { title: '怎麼切', ids: ['cut'], hints: ['切開後，每一塊都要是長方形。', '看看哪幾條線切完是兩個長方形。', '直的或橫的切都可以；斜的切會變成三角形。'],
         think: '老師切一刀，讓它變成兩個長方形。', together: '一起想：哪一條線切完是兩個長方形？',
         figure: ctx => compFig(ctx, { choices: true, cut: ['v', 'h'].includes(ctx.answers.cut) ? ctx.answers.cut : undefined, split: true }),
-        answer: ctx => (ctx.settings?.simple ? '' : '<p data-read data-say>沿著一條虛線切成兩個長方形。選好後，圖會切開給你看。</p>') + ctx.choice('cut', ctx.settings?.simple ? '選一條虛線，切成兩個長方形。' : '要沿著哪一條虛線切？（也可以點圖上的線）', [['v', '① 直的切'], ['h', '② 橫的切'], ['d', '③ 斜的切']], true),
+        answer: ctx => (U.brief(ctx) ? '' : '<p data-read data-say>沿著一條虛線切成兩個長方形。選好後，圖會切開給你看。</p>') + ctx.choice('cut', U.brief(ctx) ? '選一條虛線，切成兩個長方形。' : '要沿著哪一條虛線切？（也可以點圖上的線）', [['v', '① 直的切'], ['h', '② 橫的切'], ['d', '③ 斜的切']], true),
         bind: ctx => document.querySelectorAll('#figure0 [data-cut]').forEach(el => el.onclick = () => { ctx.answers.cut = el.dataset.cut; ctx.invalidate(0); ctx.rerender(); }),
         check: ctx => !ctx.answers.cut ? { code: 'cut', msg: '選一條虛線。' } : ctx.answers.cut === 'd' ? { code: 'cut', msg: '斜著切會變成三角形，不好算。換直的或橫的。' } : null,
         solve: ctx => { ctx.answers.cut = 'v'; }, say: () => '直的切一刀，變成兩個長方形。' },

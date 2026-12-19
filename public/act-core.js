@@ -132,6 +132,8 @@
       extra: `<text class="ac-len" x="${20*w}" y="-12" text-anchor="middle">${top}</text><text class="ac-len" x="${40*w+8}" y="${20*h+6}">${side}</text>`,
       aria: `上邊 ${top}，右邊 ${side}` });
   }
+  // 第 40 版：精簡畫面又開自動朗讀時，指令文字再短一點；只開精簡畫面時維持原文。
+  const brief = ctx => !!(ctx.settings?.simple && ctx.settings?.autoRead);
   function paperTask(prompt, figure, answer, unit) {
     return { prompt, figure, answer, unit, units: unit.startsWith('cm') ? ['cm', 'cm2'] : ['m', 'm2'] };
   }
@@ -154,5 +156,5 @@
 
   window.areaActs = { get UNITS() { return P.units; }, get LIST() { return P.activities; }, get PATHS() { return P.paths; }, get pkg() { return P; }, packages: PKGS, use, pkgOf,
     plugins, available, register, demoScenes, get: id => plugins[id] || null, info: id => allActs().find(a => a.id === id) || null,
-    util: { unitLabel, paperRect, paperTask, judgment, esc, pick, shuffle, rectCells, key, gridSVG, outlineOf, bounds, num, fieldHtml } };
+    util: { unitLabel, paperRect, brief, paperTask, judgment, esc, pick, shuffle, rectCells, key, gridSVG, outlineOf, bounds, num, fieldHtml } };
 })();
