@@ -36,7 +36,7 @@ const OTHER = '其他';
 const SURVEY_ITEMS = ['字看得清楚', '唸給我聽有幫助', '注音有幫助', '知道每一步要做什麼', '圖看得懂', '按點拖拉容易', '給我提示有幫助', '看示範後會自己做', '答錯知道改哪裡', '卡住會按我卡住了', '小方讓我想繼續', '懂我的目標', '看得出有沒有做到', '喜歡蓋章和星星'];
 
 // ---------- 建立工作表（可以重複執行，不會刪資料） ----------
-// 第 40 版：先保留原表的「其他」，新欄位一律接在它後面。
+// 第 40 版：先保留原表的「其他」，新欄位一律接在它後面；寫入時依標題文字對欄位。
 function recordColumns(name) {
   const cols = SHEETS[name].concat([[null, OTHER]]);
   if (name === '每題摘要') cols.push(['askTeacher', '請老師次數'], ['again', '重做同一題'], ['watched', '只看示範或例題']);
@@ -49,16 +49,17 @@ function setup() {
   header(book, '學生摘要', []); header(book, '教師摘要', []); header(book, '學生問卷', []);
   return '完成：' + book.getName();
 }
+// 第 40 版：依「標題文字」對欄位，不依位置。舊版程式建立的表欄位順序可能不同，
+// 缺少的標題一律補在最右邊，原有的標題和舊資料都不動。回傳工作表和目前的標題列。
 function header(book, name, titles) {
   const sh = book.getSheetByName(name) || book.insertSheet(name);
-  if (titles.length && sh.getLastRow() === 0) { room(sh, 1, titles.length); sh.getRange(1, 1, 1, titles.length).setValues([titles]).setFontWeight('bold'); sh.setFrozenRows(1); }
-  else if (name === '每題摘要' && titles.length) {
-    room(sh, 1, titles.length);
-    // 「其他」後面缺哪幾欄就補哪幾欄；前面的標題和舊資料都不動
-    const from = titles.indexOf(OTHER), now = sh.getRange(1, from + 1, 1, titles.length - from).getValues()[0];
-    if (now[0] === OTHER) titles.slice(from).forEach((t, i) => { if (!now[i]) sh.getRange(1, from + 1 + i).setValues([[t]]).setFontWeight('bold'); });
-  }
-  return sh;
+  if (!titles.length) return { sh, head: [] };
+  if (sh.getLastRow() === 0) { room(sh, 1, titles.length); sh.getRange(1, 1, 1, titles.length).setValues([titles]).setFontWeight('bold'); sh.setFrozenRows(1); return { sh, head: titles.slice() }; }
+  const head = sh.getRange(1, 1, 1, sh.getMaxColumns()).getValues()[0].map(v => String(v));
+  while (head.length && head[head.length - 1] === '') head.pop();
+  const missing = titles.filter(t => !head.includes(t));
+  if (missing.length) { room(sh, 1, head.length + missing.length); sh.getRange(1, head.length + 1, 1, missing.length).setValues([missing]).setFontWeight('bold'); head.push(...missing); }
+  return { sh, head };
 }
 // 新工作表預設只有 1000 列、26 欄；寫入前先補足，不然超過範圍會寫不進去
 function room(sh, lastRow, lastCol) {
@@ -112,11 +113,12 @@ function doPost(e) {
     });
     for (const [name, list] of Object.entries(bySheet)) {
       const cols = recordColumns(name), known = new Set(cols.map(c => c[0]).concat('sheet'));
-      const sh = header(book, name, cols.map(c => c[1])), have = savedIds(sh);
+      const { sh, head } = header(book, name, cols.map(c => c[1])), have = savedIds(sh);
+      const keyOf = new Map(cols.map(([k, t]) => [t, k]));
       const values = list.filter(r => !have.has(r.rid.slice(0, 40))).map(r => {
         const extra = Object.fromEntries(Object.entries(r).filter(([k]) => !known.has(k)));
         const other = Object.keys(extra).length ? JSON.stringify(extra) : '';
-        return cols.map(([k]) => safe(k === null ? other : k === 'rid' ? r.rid.slice(0, 40) : r[k]));
+        return head.map(t => { if (!keyOf.has(t)) return ''; const k = keyOf.get(t); return safe(k === null ? other : k === 'rid' ? r.rid.slice(0, 40) : r[k]); });
       });
       if (!values.length) continue;
       const start = sh.getLastRow() + 1;

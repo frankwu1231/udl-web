@@ -138,3 +138,23 @@ test('第 40 版：每題摘要保留舊欄位，新欄位另外寫在最後', (
   assert.deepEqual(header.slice(at), ['請老師次數', '重做同一題', '只看示範或例題']);
   }
 });
+
+test('第 40 版：舊版建立的表（少了中間的欄位）也依標題對欄寫入，缺的標題補在最右邊', () => {
+  const { book, api, post } = load(); api.setup();
+  const sh = book.sheets.get('每題摘要'), full = sh.rows[0];
+  // 像較早版本的表：沒有「第一次動作秒數」「無效點擊次數」，也沒有第 40 版三欄，「其他」緊接在「自己按我卡住了」後面
+  const oldHead = full.filter(t => !['第一次動作秒數', '無效點擊次數', '請老師次數', '重做同一題', '只看示範或例題'].includes(t));
+  sh.rows.length = 0; sh.rows.push(oldHead.slice());
+  const oldRow = oldHead.map(() => ''); oldRow[0] = 'old'; oldRow[oldHead.indexOf('其他')] = '{"firstActionSecs":8}'; sh.rows.push(oldRow);
+  api.setup();
+  const head = sh.rows[0];
+  assert.deepEqual(head.slice(0, oldHead.length), oldHead, '原有標題位置不變');
+  assert.deepEqual(head.slice(oldHead.length).sort(), ['第一次動作秒數', '無效點擊次數', '請老師次數', '重做同一題', '只看示範或例題'].sort());
+  api.setup(); assert.equal(sh.rows[0].length, head.length, '重複執行不會再加');
+  assert.equal(sh.rows[1][head.indexOf('其他')], '{"firstActionSecs":8}', '舊資料不動');
+  post({ key: 'field-2026', rows: [row('每題摘要', { activity: '長方形', firstActionSecs: 4.5, deadClicks: 2, stuckPressed: 1, askTeacher: 1, again: '是', watched: '否', extra: 'x' })] });
+  const d = sh.rows[2], at = t => d[head.indexOf(t)];
+  assert.equal(at('活動'), '長方形'); assert.equal(at('自己按我卡住了'), 1); assert.equal(at('第一次動作秒數'), 4.5); assert.equal(at('無效點擊次數'), 2);
+  assert.equal(at('請老師次數'), 1); assert.equal(at('重做同一題'), '是'); assert.equal(at('只看示範或例題'), '否');
+  assert.equal(JSON.parse(at('其他')).extra, 'x');
+});
