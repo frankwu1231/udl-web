@@ -41,6 +41,7 @@ html.contrast .map-link,html.contrast .map-back{border-color:#000;background:#ff
 .ac-unit-hint .ac-svg rect,.ac-pulse{animation:ac-pulse 1.1s ease-in-out infinite}
 @keyframes ac-pulse{50%{fill:#fff2b3}}
 /* 第 40 版：周長只強調邊，底下留淡格線。 */
+.mix-cell:not(.ac-per-in):not(.ac-row-lit){fill:transparent}
 .ac-per-in{fill:#fbfdff;stroke:#bac9dd;stroke-width:1}
 .ac-len.ac-hide{opacity:0}
 .sd-pfig .ac-side.on[pathLength]{animation:ac-trace var(--trace-time,.6s) linear}

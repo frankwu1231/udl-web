@@ -2694,7 +2694,8 @@ test('第 35 版第 2 輪：商寫在對的位上、提示不露出答案、退�
 });
 
 test('第 35 版第 3 輪：原本的面積圖形也接受全形數字；填負號、逗號、中間空格會說哪裡要改，不說「沒填」', { skip: skip || !distReady }, async () => {
-  await setup(); await publish({ flow: 'custom', keep: [], difficulty: 'standard', practice: false, tryFirst: false, confidence: true, guide: false });   // 前面的測試可能套用過「輕度智能障礙建議」，這裡寫清楚
+  // 第 40 版：避免繼承前一項建議設定的先判斷，這項測試從原本的列算式頁開始。
+  await setup(); await publish({ flow: 'custom', keep: [], difficulty: 'standard', practice: false, judgeFirst: false, tryFirst: false, confidence: true, guide: false });   // 前面的測試可能套用過「輕度智能障礙建議」，這裡寫清楚
   const ctx = await browser.newContext({ viewport: { width: 820, height: 1180 } }); const s = await ctx.newPage(); const errs = []; s.on('pageerror', e => errs.push(e.message));
   await s.goto(`${base}/seven.html?shape=square`); await s.waitForSelector('#start');
   await s.click('[data-choice="goal"][data-value="g1"]'); await s.click('[data-choice="confidence"][data-value="high"]'); await s.click('[data-choice="method"][data-value="self"]'); await s.click('#start');
@@ -3023,4 +3024,135 @@ test('第 40 版：長方形列式與計算提示顯示兩邊及格線，寫單�
     await p.check(); await p.next();
   }
   assert.deepEqual(p.errors, []); await p.page.context().close();
+});
+
+test('第 40 版：先判斷面積或周長與單位，原生圖形必答、立即記錄、關閉保留舊畫面', { skip: skip || !distReady }, async () => {
+  for (const shape of ['rectangle', 'square']) {
+    const p = await student(shape, { judgeFirst: true, fading: false });
+    await p.start();
+    await p.choose('target', 'border'); assert.match(await p.text('#feedback0'), /周長.*面積/);
+    await p.check(); assert.equal(await p.page.getAttribute('#next', 'aria-disabled'), 'true');
+    await p.choose('target', 'inside'); await p.check(); assert.match(await p.text('#feedback0'), /單位/);
+    await p.choose('unitFirst', 'cm'); assert.match(await p.text('#feedback0'), /平方公分/);
+    await p.check(); assert.equal(await p.page.getAttribute('#next', 'aria-disabled'), 'true');
+    const wrong = await p.page.evaluate(() => JSON.parse(sessionStorage.getItem('area-records-v16')).filter(r => r.event === '步驟檢核' && !r.correct).map(r => [r.issue, r.obs, r.choice]));
+    assert.deepEqual(wrong, [['judge', 'chosePerimeter', '周長（沿著邊走一圈）'], ['unitFirst', 'unitLength', '公分']]);
+    await p.choose('unitFirst', 'cm2'); await p.check(); await p.next(); assert.ok(await p.page.$('#figure1'));
+    assert.deepEqual(p.errors, []); await p.page.context().close();
+  }
+  const old = await student('rectangle', { judgeFirst: false }); await old.start();
+  assert.equal(await old.page.locator('[data-choice="target"]').count(), 3);
+  assert.equal(await old.page.locator('[data-choice="unitFirst"]').count(), 0);
+  await old.choose('target', 'inside'); await old.check(); await old.next(); assert.ok(await old.page.$('#figure1'));
+  await old.page.context().close();
+});
+
+test('第 40 版：先判斷涵蓋周長、找邊長、複合圖形及平方公尺，原步驟與示範都能完成', { skip: skip || !distReady }, async () => {
+  for (const [id, judge, unit, original, value] of [
+    ['perimeter', 'per', 'cm', 'what', 'edge'], ['inverse', 'area', 'cm', 'known', 'area'],
+    ['composite', 'area', 'cm2', 'cut', 'v'], ['squareMeter', 'area', 'm2', 'what', 'm']
+  ]) {
+    const p = await act(id, { judgeFirst: true, fading: false, mode: 'demo' });
+    await p.choose('judge', judge === 'area' ? 'per' : 'area'); await p.check();
+    assert.match(await p.text('#feedback0'), /周長/);
+    await p.choose('judge', judge); await p.choose('unitFirst', unit === 'cm' ? 'cm2' : unit === 'm2' ? 'm' : 'cm');
+    await p.check(); assert.match(await p.text('#feedback0'), /長度/);
+    const obs = await p.page.evaluate(() => JSON.parse(sessionStorage.getItem('area-records-v16')).filter(r => r.event === '步驟檢核').map(r => r.obs));
+    assert.deepEqual(obs, [judge === 'area' ? 'chosePerimeter' : 'choseArea', unit === 'cm' ? 'unitArea' : 'unitLength']);
+    await p.choose('unitFirst', unit); await p.check(); assert.equal(await p.page.getAttribute('#next', 'aria-disabled'), 'true');
+    await p.page.click('#demo0');
+    for (const [k, v] of [['judge', judge], ['unitFirst', unit], [original, value]]) assert.equal(await p.page.getAttribute(`[data-choice="${k}"][data-value="${v}"]`, 'aria-pressed'), 'true');
+    await p.check(); await p.next(); assert.ok(await p.page.$('[data-stage="1"]'));
+    assert.deepEqual(p.errors, []); await p.page.context().close();
+  }
+});
+
+test('第 40 版：混合練習可完成面積與周長，跨題和重整後仍各半，錯用乘法提醒面積', { skip: skip || !distReady }, async () => {
+  const p = await act('mixAP', { judgeFirst: false, fading: false, guide: false, buddy: false, difficulty: 'standard' });
+  const kinds = [];
+  for (let i = 0; i < 5; i++) {
+    if (i === 2) { await p.page.reload(); await p.page.waitForSelector('[data-choice="judge"]'); }
+    const prompt = await p.text('.lesson-prompt'), per = /周長|一圈/.test(prompt);
+    const [a, b = a] = prompt.match(/\d+/g).map(Number), scale = prompt.includes('公尺') ? 'm' : 'cm';
+    kinds.push(per ? 'per' : 'area');
+    await p.choose('judge', per ? 'per' : 'area'); await p.check(); await p.next();
+    if (per) { await p.choose('formula', 'area'); await p.check(); assert.match(await p.text('#feedback1'), /長 × 寬算的是面積/); }
+    await p.choose('formula', per ? 'sum' : 'area');
+    await p.page.fill('#answer', String(per ? 2 * (a + b) : a * b)); await p.check(); await p.next();
+    await p.choose('unit', per ? scale : scale + '2'); await p.check(); await p.next();
+    assert.match(await p.text('.done-banner'), /圍一圈算周長，蓋滿算面積/);
+    if (i === 4) break;
+    await p.choose('reason', 'alone'); await p.choose('nextMethod', 'mark'); await p.page.click('#new');
+    await begin(p); await p.page.waitForSelector('[data-choice="judge"]');
+  }
+  for (let i = 0; i < 2; i++) assert.equal(kinds.slice(i, i + 4).filter(x => x === 'area').length, 2);
+  assert.deepEqual(p.errors, []); await p.page.context().close();
+});
+
+test('第 40 版：混合練習的學習地圖與教師路徑、出題分布、情境、三層提示和示範', { skip: skip || !distReady }, async () => {
+  await setup(); await publish({ judgeFirst: false });
+  const page = await browser.newPage(); await page.goto(base + '/teacher.html'); await page.waitForSelector('[data-path="g4"]');
+  await page.click('[data-path="g4"]'); await page.selectOption('#shape', 'mixAP');
+  assert.equal(await page.locator('[data-hint]').count(), 3);
+  await page.click('#publish'); await page.waitForFunction(() => /已發布/.test(document.querySelector('#status').textContent));
+  await page.goto(base + '/seven.html'); await page.waitForSelector('[data-map="mixAP"]');
+  const result = await page.evaluate(() => {
+    const A = window.areaActs, pl = A.get('mixAP'), errors = [], themes = { area: new Set(), per: new Set() };
+    for (const level of ['easy', 'standard', 'challenge']) {
+      for (const order of ['aapp', 'apap', 'appa', 'ppaa', 'papa', 'paap'].map(x => [...x].map(c => c === 'a' ? 'area' : 'per'))) {
+        const kinds = [];
+        for (let i = 0; i < 24; i++) {
+          const problem = pl.makeProblem(level, i % 3, () => (Math.floor(i / 4) + .5) / 6, { done: i, order });
+          const { kind, prompt, size: [a, b] } = problem; kinds.push(kind); themes[kind].add(prompt.split('，')[1]);
+          if (problem.answer !== (kind === 'area' ? a * b : 2 * (a + b))) errors.push(prompt);
+          const ctx = { problem, state: {}, answers: {}, settings: {}, choice: () => '', hint: () => 0 };
+          for (const st of pl.steps) {
+            if (!st.check(ctx) || st.hints.length !== 3 || !st.hints.every(Boolean) || !st.think || !st.together || !st.say(ctx) || !st.demo) errors.push(st.title);
+            st.solve(ctx); if (st.check(ctx)) errors.push(prompt);
+          }
+          if (i >= 3 && kinds.slice(-4).filter(k => k === 'area').length !== 2) errors.push(kinds.join());
+          if (i >= 2 && new Set(kinds.slice(-3)).size === 1) errors.push(kinds.join());
+        }
+      }
+    }
+    return { errors, counts: [themes.area.size, themes.per.size], ids: A.PATHS.g4.ids, total: A.available().length };
+  });
+  assert.deepEqual(result.errors, []); assert.deepEqual(result.counts, [5, 5]);
+  assert.equal(result.total, 22); assert.equal(result.ids.length, 19); assert.equal(result.ids[result.ids.indexOf('samePerimeter') + 1], 'mixAP');
+  await page.close();
+});
+
+test('第 40 版：精簡與自訂流程也要先判斷，示範會選面積與平方公分', { skip: skip || !distReady }, async () => {
+  const p = await student('rectangle', { flow: 'three', judgeFirst: true, fading: false });
+  await p.start(); assert.match(await p.text('#planFeedback'), /單位/);
+  await p.choose('unitFirst', 'cm'); await p.page.click('#start'); assert.match(await p.text('#planFeedback'), /平方公分/);
+  await p.choose('unitFirst', 'cm2'); await p.page.click('#start'); assert.ok(await p.page.$('#a'));
+  await p.page.context().close();
+  const q = await student('square', { flow: 'custom', keep: [], judgeFirst: true, mode: 'demo', fading: false });
+  await q.start(); assert.ok(await q.page.$('[data-choice="unitFirst"]'));
+  await q.page.click('#demo0');
+  for (const [id, value] of [['target', 'inside'], ['unitFirst', 'cm2']]) assert.equal(await q.page.getAttribute(`[data-choice="${id}"][aria-pressed=true]`, 'data-value'), value);
+  await q.next(); assert.ok(await q.page.$('#a'));
+  assert.deepEqual(q.errors, []); await q.page.context().close();
+});
+
+test('第 40 版：混合練習播放同類型不同答案的示範，面積亮整排、周長沿邊加總', { skip: skip || !distReady }, async () => {
+  const { page } = await act('mixAP', { judgeFirst: false, fading: false });
+  const results = await page.evaluate(async () => {
+    const pl = areaActs.get('mixAP'), host = document.createElement('div'); document.body.appendChild(host);
+    const results = [];
+    for (const kind of ['area', 'per']) {
+      const cur = pl.makeProblem('easy', 0, () => 0, { kind, scale: 'm' });
+      const scenes = areaActs.demoScenes(pl, 1, 'easy', {}, cur);
+      await stepDemo.mount(host, { scenes }).play();
+      const [w, h] = [...host.querySelectorAll('.ac-len')].map(el => parseInt(el.textContent));
+      const expected = kind === 'area' ? w * h : 2 * (w + h);
+      results.push([Number(host.querySelector('input').value) === expected, expected !== cur.answer,
+        host.querySelector('.sd-ans [aria-pressed=true]')?.textContent,
+        kind === 'area' ? host.querySelectorAll('.ac-row-lit').length === w * h : host.querySelectorAll('.ac-side.on').length === 4 && host.querySelector('.sd-sum').textContent === `${w} + ${h} + ${w} + ${h} = ${expected}`]);
+    }
+    host.remove(); return results;
+  });
+  assert.deepEqual(results, [[true, true, '長 × 寬', true], [true, true, '長 + 寬 + 長 + 寬', true]]);
+  await page.context().close();
 });

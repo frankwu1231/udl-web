@@ -276,6 +276,7 @@
       "perimeter",
       "which",
       "samePerimeter",
+      "mixAP",
       "rectangle",
       "square",
       "inverse",
@@ -514,6 +515,43 @@
       }
     },
     "samePerimeter": {
+      "settings": {
+        "flow": "seven",
+        "keep": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "support": "full",
+        "labels": "reveal",
+        "ai": true,
+        "reward": true,
+        "sound": true,
+        "hintGate": false,
+        "difficulty": "standard",
+        "grid": false,
+        "rate": "normal",
+        "mode": "self",
+        "goalKind": "hints",
+        "confidence": true,
+        "selfAsk": true,
+        "badges": true,
+        "voice": false,
+        "rest": 0,
+        "handsOn": false,
+        "methods": [
+          "mark",
+          "row",
+          "self"
+        ],
+        "zhuyin": false,
+        "textSize": "normal",
+        "contrast": false,
+        "video": "hint"
+      }
+    },
+    "mixAP": {
       "settings": {
         "flow": "seven",
         "keep": [

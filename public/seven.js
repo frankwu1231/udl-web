@@ -37,9 +37,16 @@
   const dims = () => { if (P()) { const q = pProblem || {}; return Array.isArray(q.dims) ? q.dims : 'l' in q ? [q.l, q.w, q.h] : 's' in q ? [q.s, q.s, q.s] : [0, 0, 0]; } const p = probeDims || L().problems[index]; return [p.a, p.b, p.offset]; };
   const grid = () => type === 'rectangle' || type === 'square';
   const area = () => dims()[0] * dims()[1] / (type === 'triangle' ? 2 : 1);
-  const pages = () => P() ? P().steps.map((_, i) => [i]) : F.pages(settings);
+  // 第 40 版：精簡流程在規劃頁判斷，自訂流程若省略第 0 步則補回判斷頁。
+  const firstJudge = () => ACT.util.judgment(type, settings);
+  const pages = () => {
+    if (P()) return P().steps.map((_, i) => [i]);
+    const groups = F.pages(settings);
+    if (firstJudge() && settings.flow === 'custom' && !settings.keep.includes(0)) groups.unshift([0]);
+    return groups;
+  };
   const current = () => pages()[page];
-  const has = n => P() ? n < P().steps.length : F.hasActivity(settings, n);
+  const has = n => P() ? n < P().steps.length : pages().flat().includes(n);
   // 第 25 版修正：老師自訂的步驟名稱拿掉 < > & 引號，不會弄壞學生頁
   const titles = () => { const names = Object.fromEntries(Object.entries(settings.stepNames || {}).map(([k, v]) => [k, String(v).replace(/[<>&"'`]/g, '').trim()]).filter(([, v]) => v)); if (P()) return P().steps.map((x, i) => names[i] || x.title); const t = C.titles(type).slice(); if (!has(1)) t[5] = '算一算'; if (method === 'row' && grid()) t[1] = '一排一排加'; return t.map((x, i) => names[i] || x); };
   // 「這次做幾題」只算這次進入活動後做完的題目（以前的紀錄仍保留在「我的進步」）
@@ -107,14 +114,26 @@
   }
 
   let shownAt = Date.now(), firstAction = null, deadClicks = 0;
+  // 第 40 版：依學生已完成的新題接續同一種平衡順序，重試保留原題。
+  function makeActivityProblem() {
+    const opts = { done: doneAll() };
+    if (type === 'mixAP') {
+      const last = records.filter(r => r.actId === type && r.event === '整題完成').at(-1);
+      opts.order = last?.mixOrder || F.shuffle(['area', 'area', 'per', 'per']);
+      opts.done = last ? last.mixIndex + 1 : 0;
+    }
+    return P().makeProblem(level(), index, Math.random, opts);
+  }
+  const judgedWrong = new Set();
   function startQuestion() {
+    judgedWrong.clear();
     answers = carry ? { method: carry.method } : {};
     startedAt = 0;   // 還沒按「開始」：離開或重新整理不記「中途離開」，也不用掉題號
     checked = new Set(); orders = {}; frame = 0; tiles = []; revealed = {}; lineOk = false; dragFrom = null; aiMsg = {}; videoOpen = new Set(); stuckOpen = null; stuckNote = {};
     hintLevel = [0, 0, 0, 0, 0, 0, 0]; tried2 = new Set(); nudged = new Set(); hintPending = false; errors = 0; hintsUsed = 0; page = 0; entered = new Set(); returnTo = null;
     shownAt = Date.now(); firstAction = null; deadClicks = 0;   // 第 30 版：第一次操作前停幾秒、按到沒作用的地方幾次
     settings = ownSettings(); applyReading();
-    if (P()) { pState = {}; if (!keepProblem || !pProblem) pProblem = P().makeProblem(level(), index, Math.random, { done: doneAll() }); keepProblem = false; }
+    if (P()) { pState = {}; if (!keepProblem || !pProblem) pProblem = makeActivityProblem(); keepProblem = false; }
     probeDims = !P() && mode() === 'probe' ? F.randomProblem(type, settings.difficulty === 'custom' ? 'standard' : settings.difficulty) : null;
     if (carry && carry.method && !methodOptions().some(o => o[0] === carry.method)) delete answers.method;
     orders.lines = F.shuffle(['A', 'B', 'C']);
@@ -202,11 +221,12 @@
     const c = C.contexts[problem().context || 'none'];
     return c && c[0] ? `<p class="context-card" data-read data-say><span aria-hidden="true">${c[0]}</span> 這是${c[1]}的形狀。</p>` : '';
   }
+  const targetChoices = () => firstJudge()?.html(choice) || choice('target', '這題要找什麼？', C.options(type, 'target'));
   function plan() {
     const inPlan = !P() && F.targetInPlan(settings);
     const tip = carry && carry.cause ? C.causeTip[carry.cause] : '';
     if (!workedSet && fadeOn() && !checked.size) fixWorked();
-    if (inPlan && isWorked(0)) answers.target = 'inside';
+    if (inPlan && isWorked(0)) demoShape(0);
     const fadeNote = workedSet ? `<p class="notice fade-note" data-read data-say>${carry && carry.fadeMsg ? esc(carry.fadeMsg) + ' ' : ''}${fadePlanText()}</p>${!fadeFull && fadeLevel() > 0 ? button('fullExample', '📖 這題我想先看完整的例題') : ''}` : '';
     const prev = (carry ? `<div class="notice carry" data-read data-say>${carry.badges && carry.badges.length ? `上一題得到：${carry.badges.map(b => C.badges[b][0] + ' ' + C.badges[b][1]).join('、')}。` : ''}上一題，你說「${esc(carry.reason)}」有幫助。${tip ? ' ' + tip : ''}</div>` : '') + fadeNote;
     const probe = mode() === 'probe', ask = !probe && askGoal(), keepGoal = !probe && !ask && lastGoal();
@@ -214,7 +234,7 @@
     shell('看題、選方法', `${prev}${contextCard()}
       <p class="lesson-prompt" data-read data-say>${esc(problem().prompt)}</p>
       <div class="figure">${P() ? P().planFigure(ctx()) : window.sevenDiagram(type, dims(), {})}</div>
-      ${inPlan ? choice('target', '這題要找什麼？', C.options(type, 'target')) : ''}
+      ${inPlan ? targetChoices() : ''}
       ${settings.handsOn ? `<button type="button" id="handsOn" class="toggle" aria-pressed="${!!answers.handsOn}">${answers.handsOn ? '✓ ' : ''}✋ 我先用方格紙或剪紙做過了</button>` : ''}
       <div class="srl-card"><p class="srl-title" data-read data-say>開始前，先想一想</p>
       ${ask ? choice('goal', goalSet().title, goalSet().items, true) : keepGoal ? `<p class="subtle keep-goal" data-read data-say>目標和上一題一樣：${esc((goalSet().items.find(x => x[0] === keepGoal) || ['', '不限'])[1])}</p>` : ''}
@@ -225,10 +245,11 @@
       <p id="planFeedback" class="feedback" role="status"></p>
       <div class="lesson-controls">${button('start', '開始 →', 'primary')}</div>`);
     bindChoices(() => {});
-    if ($('fullExample')) $('fullExample').onclick = () => { fadeFull = true; fixWorked(); if (inPlan) answers.target = 'inside'; log('想先看完整例題', {}); rerenderKeep(); };
-    if (inPlan && isWorked(0)) document.querySelectorAll('[data-choice="target"]').forEach(e => { e.disabled = true; });
+    if ($('fullExample')) $('fullExample').onclick = () => { fadeFull = true; fixWorked(); if (inPlan) demoShape(0); log('想先看完整例題', {}); rerenderKeep(); };
+    if (inPlan && isWorked(0)) document.querySelectorAll('[data-choice="target"],[data-choice="unitFirst"]').forEach(e => { e.disabled = true; });
     if ($('handsOn')) $('handsOn').onclick = () => { answers.handsOn = !answers.handsOn; log('先用實物操作', { on: answers.handsOn }); rerenderKeep(); };
     $('start').onclick = () => {
+      if (inPlan && firstJudge()) { const r = issueRaw(0); if (r) return showStatus($('planFeedback'), r.msg); }
       if (inPlan && !answers.target) return showStatus($('planFeedback'), '請先選：這題要找什麼？');
       if (probe || (!ask && !answers.goal)) answers.goal = 'any';
       const miss = [!answers.goal && '目標', ask && settings.confidence && !answers.confidence && '有多少把握', !answers.method && '先怎麼做'].filter(Boolean);
@@ -301,7 +322,7 @@
     let content = P() ? P().steps[s].answer(ctx()) : '';
     const D = dims();
     if (!P()) {
-    if (s === 0) content = `<p class="lesson-prompt" data-read data-say>${esc(L().problems[index].prompt)}</p>${choice('target', '這題要找什麼？', C.options(type, 'target'))}`;
+    if (s === 0) content = `<p class="lesson-prompt" data-read data-say>${esc(L().problems[index].prompt)}</p>${targetChoices()}`;
     if (s === 1) {
       if (grid()) {
         const skip = settings.support === 'faded' || method === 'self';
@@ -355,7 +376,9 @@
     const stuckBtn = passed || probe || mode() === 'demo' ? '' : button('stuck' + s, '😣 我卡住了', 'hint-btn stuck-btn', `data-stuck="${s}" aria-expanded="${stuckOpen === s}" aria-controls="stuckPanel${s}"`);
     const stuckItems = [...C.stuckOptions, ...(settings.tour !== false ? [['tour', '👀 再看一次怎麼用']] : [])].filter(([k]) => (k !== 'hint' || level < 3) && (k !== 'video' || (canVideo && !videoOpen.has(s))));
     const stuckPanel = stuckOpen === s && !passed ? `<div class="stuck-panel" id="stuckPanel${s}" role="group" aria-labelledby="stuckLead${s}"><p id="stuckLead${s}" data-read data-say>沒關係，卡住的時候，選一個幫自己的方法：</p><div class="options">${stuckItems.map(([k, t]) => `<button type="button" data-stuck-pick="${k}" data-step="${s}">${t}</button>`).join('')}</div>${stuckNote[s] ? `<p class="notice" role="status" data-read data-say>${esc(stuckNote[s])}</p>` : ''}</div>` : '';
-    const thinkText = P() ? P().steps[s].think : C.think[type][s], togetherText = P() ? P().steps[s].together : C.together(type)[s];
+    const first = s === 0 && firstJudge();
+    const thinkText = (first ? first.why : '') + (P() ? P().steps[s].think : C.think[type][s]);
+    const togetherText = (first ? first.hints[0] : '') + (P() ? P().steps[s].together : C.together(type)[s]);
     const coach = mode() === 'demo' && !passed ? `<div class="think-aloud"><p data-read data-say>${esc(thinkText)}</p>${button('demo' + s, '▶ 看老師做這一步', 'primary-soft', `data-demo="${s}"`)}</div>`
       : mode() === 'demo' && passed ? `<p class="think-aloud done" data-read data-say>這一步老師做好了。下一題換你試試看。</p>`
       : mode() === 'together' && !passed ? `<p class="think-aloud" data-read data-say>${esc(togetherText)}</p>` : '';
@@ -389,6 +412,7 @@
 
   // 提示要跟著操作狀態變：格子點完了就不再說「不要漏掉」
   function hintFor(s, level) {
+    if (s === 0 && firstJudge()) return firstJudge().hints[level - 1] + hintText(s, level);
     if (s === 1 && grid() && !answers.useProduct && tiles.length === area()) return method === 'row' ? '每一排都加好了！把最後的數字填進方格。' : '格子都點完了！把最後一格的數字填進方格。';
     if (s === 1 && grid() && method === 'row') return C.rowHints[Math.max(0, level - 1)];
     return hintText(s, level);
@@ -444,10 +468,22 @@
         document.querySelectorAll(`[data-choice="${id}"]`).forEach(k => k.setAttribute('aria-pressed', String(k === e)));
       }
       change(id);
+      const first = firstJudge();
+      if (first && (id === first.key || id === 'unitFirst') && (mode() !== 'probe' || phase === 'plan')) {
+        const r = first.check(answers, id), box = phase === 'plan' ? $('planFeedback') : $('feedback0');
+        if (box) box.textContent = '';
+        judgedWrong.delete(id);
+        if (r) {
+          showStatus(box, r.msg);
+          const firstTry = !hintLevel[0] && !records.some(x => x.cycle === cycle && x.actId === type && x.event === '步驟檢核' && x.activity === 1);
+          log('步驟檢核', { activity: 1, correct: false, outcome: 'wrong', issue: r.code, obs: r.obs, hintLevel: hintLevel[0], firstTry, choice: answerText(0, r.code) });
+          errors++; judgedWrong.add(id);
+        }
+      }
     });
   }
 
-  const stageOf = { target: 0, count: 1, useProduct: 1, pieces: 1, relation: 1, first: 2, height: 3, second: 3, formula: 4, a: 4, b: 4, total: 5, verify: 5, unit: 6 };
+  const stageOf = { target: 0, unitFirst: 0, count: 1, useProduct: 1, pieces: 1, relation: 1, first: 2, height: 3, second: 3, formula: 4, a: 4, b: 4, total: 5, verify: 5, unit: 6 };
   function invalidateStep(s) {
     for (let n = s; n <= 6; n++) checked.delete(n);
     const box = $('feedback' + s); if (box) { box.innerHTML = ''; box.className = 'feedback'; }
@@ -697,7 +733,7 @@
     const id = L().videos && L().videos[s];
     const animate = note => {
       slot.innerHTML = `${note ? `<p class="subtle">${note}</p>` : ''}<div class="sd-host"></div>${close}`;
-      const player = window.stepDemo.mount(slot.querySelector('.sd-host'), { type, step: s, method, dims: dims(), rate: settings.rate, scenes: P() ? pluginScenes(s) : null, recap: hintFor(s, 3),
+      const player = window.stepDemo.mount(slot.querySelector('.sd-host'), { type, step: s, method, settings, dims: dims(), rate: settings.rate, scenes: P() ? pluginScenes(s) : null, recap: hintFor(s, 3),
         onEvent: ev => { if (ev === 'play') log('看示範影片', { activity: s + 1, source: '動畫示範' }); if (ev === 'end') log('看完示範影片', { activity: s + 1, source: '動畫示範' }); } });
       bindClose(); addSayButtons(slot);
       if (autoplay) player.play();
@@ -725,7 +761,7 @@
   }
   function demoShape(s) {
     const [a, b] = dims(), key = C.answerKey(type);
-    if (s === 0) answers.target = 'inside';
+    if (s === 0) { answers.target = 'inside'; firstJudge()?.solve(answers); }
     if (s === 1) {
       if (grid()) { if (!answers.useProduct) { tiles = Array.from({ length: area() }, (_, i) => i); answers.count = String(area()); } }
       else { frame = 2; answers.relation = key.relation; if (type === 'triangle') answers.pieces = '2'; }
@@ -757,6 +793,7 @@
   function issueRaw(s) {
     if (P()) return P().steps[s].check(ctx());
     const D = dims(), [a, b] = D, fb = C.choiceFeedback, key = C.answerKey(type);
+    if (s === 0 && firstJudge()) return firstJudge().check(answers);
     if (s === 0) { if (!answers.target) return { code: 'target', msg: '請先選一個答案。' }; return answers.target === key.target ? null : { code: 'target', obs: answers.target === 'border' ? 'chosePerimeter' : 'wrongChoice', msg: fb.target[answers.target] }; }
     if (s === 1) {
       if (grid()) {
@@ -824,6 +861,13 @@
 
   // 把學生的作答轉成看得懂的文字，寫進紀錄
   function answerText(s, code) {
+    const first = s === 0 && firstJudge();
+    if (first && (code === 'judge' || code === 'unitFirst')) {
+      const id = code === 'judge' ? first.key : code;
+      return chosenText(id) || (code === 'judge' ? first.items : first.units).find(x => x[0] === answers[id])?.[1] || '';
+    }
+    if (first && !code) return [answerText(0, 'judge'), answerText(0, 'unitFirst'), ...(P() ? P().steps[0].ids.filter(id => id !== 'judge' && id !== 'unitFirst').map(id => chosenText(id) || answers[id]) : [])].filter(Boolean).join('、');
+    if (first && P() && code) return chosenText(code) || String(answers[code] ?? '');
     if (P()) return (P().steps[s].ids || []).map(id => { const v = answers[id]; if (v === undefined || String(v).trim() === '') return ''; const b = document.querySelector(`[data-choice="${id}"][data-value="${v}"]`); return b ? clean(b) : String(v); }).filter(Boolean).join('、');
     const ids = { target: ['target'], count: ['count'], relation: ['relation'], base: [], first: ['first'], line: ['height'], second: ['second'], formula: ['formula'], ab: ['a', 'b'], total: ['total'], verify: ['verify'], unit: ['unit'] }[code] || (code && Object.hasOwn(answers, code) ? [code] : [KEYS[s]]);   // 第 35 版：格式錯誤記單一格（a、b）時存那一格填的字
     return ids.map(id => {
@@ -858,9 +902,11 @@
       if (r && r.soft) { ok = false; log('提醒還差一步', { activity: s + 1, issue: r.code }); continue; }   // 算對了、只差比一比：不算答錯
       // 什麼都沒填就按「檢查」：提醒要填，但不算答錯、不自動給提示，也不算「試過」。第 26 版：不再記成一筆「步驟檢核」答錯
       if (r && (r.blank || blankStep(s, r))) { ok = false; log('提醒還沒作答', { activity: s + 1, issue: r.code, outcome: 'blank', obs: 'blank' }); continue; }
-      log('步驟檢核', { activity: s + 1, correct: !r, outcome: r ? 'wrong' : 'correct', issue: r ? r.code : 'none', obs: r ? r.obs || 'other' : '', hintLevel: hintLevel[s], firstTry: !records.some(x => x.cycle === cycle && x.event === '步驟檢核' && x.activity === s + 1 && x.actId === type) && !(hintLevel[s] > 0), choice: r ? answerText(s, r.code) : undefined });
+      // 第 40 版：已在點選時記過的錯誤，按檢查時只給提示，不重複計次。
+      const recorded = s === 0 && r && firstJudge() && judgedWrong.has(r.code === 'judge' ? firstJudge().key : r.code);
+      if (!recorded) log('步驟檢核', { activity: s + 1, correct: !r, outcome: r ? 'wrong' : 'correct', issue: r ? r.code : 'none', obs: r ? r.obs || 'other' : '', hintLevel: hintLevel[s], firstTry: !records.some(x => x.cycle === cycle && x.event === '步驟檢核' && x.activity === s + 1 && x.actId === type) && !(hintLevel[s] > 0), choice: r ? answerText(s, r.code) : undefined });
       if (r && hintLevel[s] >= 2) tried2.add(s);
-      if (r) { ok = false; errors++; checked.delete(s); if (hintLevel[s] < 3 && mode() !== 'probe') { hintLevel[s]++; log('自動提示', { activity: s + 1, hintLevel: hintLevel[s] }); if (settings.hintGate && hintPending === false) hintPending = s; } }
+      if (r) { ok = false; if (!recorded) errors++; checked.delete(s); if (hintLevel[s] < 3 && mode() !== 'probe') { hintLevel[s]++; log('自動提示', { activity: s + 1, hintLevel: hintLevel[s] }); if (settings.hintGate && hintPending === false) hintPending = s; } }
       else checked.add(s);
     }
     const msgs = {}, tried = {};   // tried：這次的錯答案，讓小幫手認出「同一個答案又試一次」
@@ -994,7 +1040,7 @@
   function result() {
     const list = records.filter(r => r.cycle === cycle && r.event === '步驟檢核');
     const missed = new Set(list.filter(r => !r.correct).map(r => r.activity - 1));
-    const steps = P() ? new Set(P().steps.map((_, i) => i)) : new Set([...F.active(settings), ...(F.targetInPlan(settings) ? [0] : []), ...(F.unitInReflect(settings) ? [6] : [])]);
+    const steps = P() ? new Set(P().steps.map((_, i) => i)) : new Set([...pages().flat(), ...(F.targetInPlan(settings) ? [0] : []), ...(F.unitInReflect(settings) ? [6] : [])]);
     if (workedSet) for (const n of [...steps]) if (isWorked(n)) steps.delete(n);   // 例題步驟不算進結果
     const retried = [...steps].filter(n => missed.has(n)).length;
     const watched = !!workedSet && steps.size === 0;   // 完整例題：沒有自己作答的步驟，不判斷目標
@@ -1094,7 +1140,7 @@
         ['retry', 'new', 'toMap'].forEach(id => { if ($(id)) $(id).disabled = true; });
         if (recorder) toggleRecord();
         const badges = earned(r), secs = startedAt ? Math.round((Date.now() - startedAt) / 1000) : null;
-        log('整題完成', { activity: 7, maxHintLevel: Math.max(...hintLevel), hints: r.hints, errors, goal: r.goal, goalKind: settings.goalKind, goalMet: r.watched ? false : r.met, watched: !!r.watched, selfMet: answers.selfMet || '', confidence: answers.confidence || '', firstTry: r.firstTry, steps: r.steps, secs, badges, dimensions: dims(), firstActionSecs: firstAction, deadClicks });
+        log('整題完成', { ...(type === 'mixAP' ? { mixOrder: pProblem.order, mixIndex: pProblem.seq } : {}), activity: 7, maxHintLevel: Math.max(...hintLevel), hints: r.hints, errors, goal: r.goal, goalKind: settings.goalKind, goalMet: r.watched ? false : r.met, watched: !!r.watched, selfMet: answers.selfMet || '', confidence: answers.confidence || '', firstTry: r.firstTry, steps: r.steps, secs, badges, dimensions: dims(), firstActionSecs: firstAction, deadClicks });
         // 第 26 版第四階段：題末對照用的快照（小方的正確作品＝這一題每一步最後的答案；學生第一次的作答從紀錄找）
         if (window.areaTutor?.stage?.()) { const snap = titles().map((t, s) => { const first = records.find(x => x.cycle === cycle && x.actId === type && x.event === '步驟檢核' && x.activity === s + 1); return { step: s + 1, title: t, answer: first ? answerText(s) : '', first: first && !first.correct ? first.choice || '' : '' }; }); snap.cycle = cycle; tutorWait = true; window.areaTutor.done(snap, () => { tutorWait = false; if (tutorThen) { const t = tutorThen; tutorThen = null; t(); } }); }
         carry = { cycle, reason: chosenText('reason'), method: answers.nextMethod, cause: !r.met ? answers.cause : '', badges, fadeMsg: adjustFade(!retryQ) };
@@ -1286,7 +1332,7 @@
   // 第 25 版：學生打的字若以 = + - @ 開頭，Excel 會當成公式；前面加 ' 讓它只是文字（純數字如 -3 不動）
   const csvCell = v => { const t = String(v ?? ''); return /^[=+\-@\t\r]/.test(t) && !/^-?\d+(\.\d+)?$/.test(t) ? "'" + t : t; };
   const CSV_HEAD = ['時間', '圖形', '第幾題', '步驟', '事件', '是否答對', '錯在哪裡', '提示層級', '學生的選擇或內容', '支持程度', '回應方式', '解題流程', '難度', '教學階段', '研究階段', '目標', '把握', '是否達標', '自己判斷', '本題提示數', '一次答對步數', '作答秒數', '得到的章', '單元', '活動編號', '課綱代碼', '第一次動作秒數', '無效點擊次數'];
-  const issueName = { target: '要找什麼', count: '數格子', relation: '操作後比較', base: '點底', first: '底／第一邊', line: '選高的線', second: '高／第二邊', formula: '選算式', ab: '算式數字', total: '計算', verify: '比一比', unit: '單位', none: '' };
+  const issueName = { judge: '面積或周長', unitFirst: '先判斷單位', target: '要找什麼', count: '數格子', relation: '操作後比較', base: '點底', first: '底／第一邊', line: '選高的線', second: '高／第二邊', formula: '選算式', ab: '算式數字', total: '計算', verify: '比一比', unit: '單位', none: '' };
   function exportData() {
     const flowName = { seven: '7 步', three: '3 步', custom: '自訂' };
     const local = t => { const d = new Date(t), z = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}:${z(d.getSeconds())}`; };
@@ -1597,7 +1643,7 @@
       if (P() && !lessons.activities[type]) lessons.activities[type] = {};
       loadRecords(); doneBase = doneAll();
       if (type && blockedByMap(type)) { location.replace(mapUrl()); return; }
-      if (P()) { settings = ownSettings(); if (!settings.ai) $('apiSettings').hidden = true; pProblem = P().makeProblem(level(), index, Math.random, { done: doneAll() }); resumed = loadDraft(); }
+      if (P()) { settings = ownSettings(); if (!settings.ai) $('apiSettings').hidden = true; pProblem = makeActivityProblem(); resumed = loadDraft(); }
       else if (type) { settings = ownSettings(); orders.lines = F.shuffle(['A', 'B', 'C']); if (!settings.ai) $('apiSettings').hidden = true; if (settings.mode === 'probe') probeDims = F.randomProblem(type, settings.difficulty === 'custom' ? 'standard' : settings.difficulty); }
       attachBuddy(); applyReading();
       window.areaResearch?.init(lessons.research, { records: () => records, settings: () => settings, activity: () => ({ id: type || '', name: type ? nameOf() : '' }), step, log, changed: () => render(), reset: resetStudent, refresh: () => { if (type) settings = ownSettings(); }, classCode: session.classCode || '', workspace: session.workspace || '', scope: (session.workspace || '') + '/' + (session.className || '') });

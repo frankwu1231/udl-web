@@ -240,7 +240,7 @@
   const sumHint = ([w, h], name = '') => `<p class="figure-note" data-read>${name}長 + 寬 + 長 + 寬 = ${w} + ${h} + ${w} + ${h}</p>`;
   function sidePaths([w, h], done, opts) {
     const sides = [{ k: 'top', d: `M0 0H${w * U40}`, len: w, tx: w * U40 / 2, ty: -10 }, { k: 'right', d: `M${w * U40} 0V${h * U40}`, len: h, tx: w * U40 + 10, ty: h * U40 / 2 + 6, a: 'start' }, { k: 'bottom', d: `M${w * U40} ${h * U40}H0`, len: w, tx: w * U40 / 2, ty: h * U40 + 24 }, { k: 'left', d: `M0 ${h * U40}V0`, len: h, tx: -10, ty: h * U40 / 2 + 6, a: 'end' }];
-    return sides.map((s, i) => { const on = done.includes(s.k); return `<path d="${s.d}" pathLength="1" class="ac-side side-${s.k}${on ? ' on' : ''}${opts.pulse && (!opts.click || !on) ? ' ac-pulse-line' : ''}"/>${opts.click ? `<path d="${s.d}" class="ac-side-hit" data-side="${s.k}" role="button" aria-label="${['上', '右', '下', '左'][i]}邊"/>` : ''}<text x="${s.tx}" y="${s.ty}" text-anchor="${s.a || 'middle'}" class="ac-len len-${s.k}${on || opts.all ? '' : ' ac-hide'}">${s.len} 公分</text>`; }).join('');
+    return sides.map((s, i) => { const on = done.includes(s.k); return `<path d="${s.d}" pathLength="1" class="ac-side side-${s.k}${on ? ' on' : ''}${opts.pulse && (!opts.click || !on) ? ' ac-pulse-line' : ''}"/>${opts.click ? `<path d="${s.d}" class="ac-side-hit" data-side="${s.k}" role="button" aria-label="${['上', '右', '下', '左'][i]}邊"/>` : ''}<text x="${s.tx}" y="${s.ty}" text-anchor="${s.a || 'middle'}" class="ac-len len-${s.k}${on || opts.all || opts.labels?.includes(s.k) ? '' : ' ac-hide'}">${s.len} ${opts.unit || '公分'}</text>`; }).join('');
   }
   function perFig(ctx, opts = {}) {
     const [w, h] = ctx.problem.size, extra = sidePaths([w, h], ctx.state.sides || [], opts);
@@ -257,7 +257,7 @@
         figure: ctx => perFig(ctx, {}), answer: ctx => ctx.choice('what', '周長是什麼？', [['edge', '沿著邊走一圈的長度'], ['inside', '圖形裡面的大小'], ['corner', '圖形有幾個角']]),
         check: ctx => !ctx.answers.what ? { code: 'what', msg: '選一個答案。' } : ctx.answers.what === 'edge' ? null : { code: 'what', obs: ctx.answers.what === 'inside' ? 'choseArea' : 'wrongChoice', msg: ctx.answers.what === 'inside' ? '裡面的大小是面積。周長是邊。' : '周長是長度，不是數角。' },
         solve: ctx => { ctx.answers.what = 'edge'; }, demoBlank: true, say: () => '沿著邊走一圈，這一圈的長度就是周長。',
-        demo: async D => { await D.traceSides(around); await D.chooseFirst(); } },
+        demo: async D => { await D.traceSides(around); await D.chooseOption(); } },
       { title: '走一圈', ids: ['walk'], hints: ['點每一條邊，看它多長。', '還有沒點到的邊（閃爍的邊）。', '上、右、下、左，四條邊都要走到。'],
         think: '老師沿著邊走一圈：上、右、下、左。', together: '一起走：點每一條邊。',
         figure: ctx => perFig(ctx, { click: true, pulse: ctx.hint(1) >= 2 }),
@@ -269,13 +269,13 @@
       { title: '算周長', ids: ['formula', 'per'], hints: ['四條邊加起來。', '長 + 寬 + 長 + 寬。', '周長 = （長 + 寬）× 2。'],
         think: '四條邊加起來，就是周長。', together: '一起算：四條邊加起來。',
         figure: ctx => perFig(ctx, { all: true, pulse: ctx.hint(2) >= 2 }) + (ctx.hint(2) >= 3 ? sumHint(ctx.problem.size) : ''),
-        demoBlank: true, demo: async (D, ex) => { await D.traceSides(around, { sum: true }); await D.chooseFirst(); await D.fillAnswer(0, perimeter(ex.problem)); },
+        demoBlank: true, demo: async (D, ex) => { await D.traceSides(around, { sum: true }); await D.chooseOption(); await D.fillAnswer(0, perimeter(ex.problem)); },
         answer: ctx => `${ctx.choice('formula', '選一個算周長的算式', [['sum', '長 + 寬 + 長 + 寬'], ['area', '長 × 寬'], ['two', '長 + 寬']])}${fieldHtml(ctx, 'per', '周長是幾公分？', 2)}`,
         check: ctx => { if (!ctx.answers.formula) return { code: 'formula', msg: '先選一個算式。' }; if (ctx.answers.formula !== 'sum') return { code: 'formula', obs: ctx.answers.formula === 'area' ? 'choseArea' : 'wrongChoice', msg: ctx.answers.formula === 'area' ? '長 × 寬是面積。周長是四條邊加起來。' : '長 + 寬只有半圈，還要再走一半。' }; const v = num(ctx.answers.per); return v === null ? { code: 'per', msg: '請填周長。' } : v === perimeter(ctx.problem) ? null : { code: 'per', obs: ob(v, perimeter(ctx.problem), { sum: perimeter(ctx.problem) / 2 }), msg: '四條邊加起來，再算一次。' }; },
         solve: ctx => { ctx.answers.formula = 'sum'; ctx.answers.per = String(perimeter(ctx.problem)); }, say: () => '沿著邊走，邊走邊加。' },
       { title: '寫單位', ids: ['unit'], hints: ['周長是長度。', '長度用公分。', '周長的單位是公分，不是平方公分。'],
         think: '周長是長度，單位是公分。', together: '一起想：周長是長度還是面積？',
-        demoBlank: true, demo: async D => { await D.traceSides(['top']); await D.chooseFirst(); },
+        demoBlank: true, demo: async D => { await D.traceSides(['top']); await D.chooseOption(); },
         figure: ctx => perFig(ctx, { all: true, pulse: ctx.hint(3) >= 2 }) + (ctx.hint(3) >= 2 ? '<p class="figure-note" data-read>量邊 → 公分</p>' : ''), answer: ctx => ctx.choice('unit', '周長用哪個單位？', [['cm', '公分'], ['cm2', '平方公分'], ['piece', '格']]),
         check: ctx => !ctx.answers.unit ? { code: 'unit', msg: '選一個單位。' } : ctx.answers.unit === 'cm' ? null : { code: 'unit', obs: ctx.answers.unit === 'cm2' ? 'unitArea' : 'other', msg: ctx.answers.unit === 'cm2' ? '平方公分是面積的單位。周長是長度。' : '周長是長度，用公分。' },
         solve: ctx => { ctx.answers.unit = 'cm'; }, say: () => '周長是量邊有多長，是長度，用公分。' }
@@ -312,6 +312,77 @@
     reasons: [['key', '找關鍵字（圍、鋪）'], ['picture', '想像圖形'], ['hint', '看提示'], ['alone', '我自己想']],
     done: ctx => `三個情境都判斷好了：${ctx.problem.sits.map(s => s[2] === 'per' ? '周長' : '面積').join('、')}。`,
     chant: '圍一圈算周長，鋪滿算面積。', transfer: '想一想：幫教室的窗戶貼窗花和貼一圈膠帶，各要算什麼？'
+  });
+
+  // 第 40 版：2-4。每四題使用同一個隨機排列，跨組的任意四題也各有兩題。
+  const contexts = {
+    area: [['cm', '桌墊', '要蓋滿桌面，桌墊的面積是多少？'], ['m', '教室', '要鋪滿地板，要鋪多大的面積？'],
+      ['cm', '卡片', '要貼滿色紙，要用多大的色紙？'], ['m', '菜園', '要種滿青菜，種菜的面積是多少？'],
+      ['cm', '圖形', '面積是多少？'], ['m', '圖形', '面積是多少？']],
+    per: [['m', '花圃', '要圍一圈籬笆，籬笆要多長？'], ['cm', '相框', '要沿邊貼一圈紙條，紙條要多長？'],
+      ['m', '球場', '沿著邊走一圈，要走多長？'], ['cm', '卡片', '要沿邊圍一圈緞帶，緞帶要多長？'],
+      ['cm', '圖形', '周長是多少？'], ['m', '圖形', '周長是多少？']]
+  };
+  const mixSizes = { easy: [[3, 2], [3, 3], [4, 2], [5, 2]], standard: [[5, 3], [6, 4], [5, 5], [6, 2]], challenge: [[8, 5], [9, 6], [7, 7], [9, 4]] };
+  const mixUnits = { cm: '公分', cm2: '平方公分', m: '公尺', m2: '平方公尺' };
+  const mixFigure = ctx => {
+    const { size, scale, easy, prompt } = ctx.problem, [w, h] = size;
+    const cells = rectCells(w, h).map(([x, y]) => ({ x, y, cls: easy ? 'ac-per-in mix-cell' : 'mix-cell' }));
+    const extra = sidePaths(size, [], { labels: ['top', 'right'], unit: mixUnits[scale] });
+    return gridSVG({ cols: w, rows: h, pad: 44, padX: 96, cells, lines: false, extra, aria: prompt });
+  };
+  const mixPrompt = ctx => `<p class="lesson-prompt" data-read data-say>${esc(ctx.problem.prompt)}</p>`;
+  const mixDemo = async (D, ex, sum = false) => {
+    const { kind, size } = ex.problem;
+    if (kind === 'per') await D.traceSides(around, { sum });
+    else await D.lightRows('.mix-cell', size[0], size[1], '');
+  };
+  const mixIntro = (D, ex) => ex.problem.kind === 'per' ? D.sideStart() : D.point('.mix-cell');
+  A.register('mixAP', {
+    methods: genericMethods, draft: true,
+    makeProblem(level, i, random = Math.random, opt = {}) {
+      const seq = opt.done ?? i, order = opt.order || ['area', 'per', 'per', 'area'], kind = opt.kind || pick(order, seq);
+      const choose = list => list[Math.floor(random() * list.length)];
+      const [scale, item, ask] = choose(contexts[kind].filter(c => !opt.scale || c[0] === opt.scale));
+      const size = choose(mixSizes[level] || mixSizes.standard), [w, h] = size, u = mixUnits[scale];
+      const shape = w === h ? '正方形' : '長方形', dims = w === h ? `邊長 ${w} ${u}` : `長 ${w} ${u}、寬 ${h} ${u}`;
+      return { seq, order, kind, scale, size, easy: level === 'easy', prompt: `${shape}${item === '圖形' ? '' : item}的${dims}，${ask}`,
+        answer: kind === 'per' ? 2 * (w + h) : w * h, unit: kind === 'per' ? scale : scale + '2' };
+    },
+    planFigure: mixFigure,
+    steps: [
+      { title: '判斷', ids: ['judge'], hints: ['找一找，題目要你算什麼？', '看裡面有多大，還是看一圈有多長？', '蓋滿裡面算面積，沿邊一圈算周長。'],
+        think: '先想要蓋滿裡面，還是沿著邊走一圈。', together: '一起讀題目，找出要算的量。', figure: mixFigure,
+        answer: ctx => mixPrompt(ctx) + ctx.choice('judge', '這題要算什麼？', [['area', '面積（蓋滿裡面）'], ['per', '周長（沿著邊走一圈）']]),
+        check: ctx => !ctx.answers.judge ? { code: 'judge', msg: '先選面積或周長。' } : ctx.answers.judge === ctx.problem.kind ? null
+          : ctx.problem.kind === 'per' ? { code: 'judge', obs: 'choseArea', msg: '這題要量一圈的長度，算周長。' } : { code: 'judge', obs: 'chosePerimeter', msg: '這題要看裡面有多大，算面積。' },
+        solve: ctx => { ctx.answers.judge = ctx.problem.kind; }, say: ex => ex.problem.kind === 'per' ? '沿著邊走一圈，選周長。' : '蓋滿裡面，選面積。',
+        demoBlank: true, demoIntro: mixIntro, demo: async (D, ex) => { await mixDemo(D, ex); await D.chooseOption(ex.problem.kind === 'per' ? 1 : 0); } },
+      { title: '列式與計算', ids: ['formula', 'answer'], hints: ['看圖上的兩個數字。', '面積看一排幾格、有幾排。周長看四條邊。', '面積用長 × 寬，周長用長 + 寬 + 長 + 寬。'],
+        think: '看要算面積還是周長，再決定要乘還是加。', together: '一起選算式，再把數字填好。', figure: mixFigure,
+        answer: ctx => mixPrompt(ctx) + ctx.choice('formula', '選哪一個算式？', [['area', '長 × 寬'], ['sum', '長 + 寬 + 長 + 寬'], ['two', '長 + 寬']]) + fieldHtml(ctx, 'answer', '算出來是多少？', 1),
+        check: ctx => {
+          const p = ctx.problem, f = ctx.answers.formula, v = num(ctx.answers.answer);
+          if (!f) return { code: 'formula', msg: '先選算式。' };
+          if (f === 'two') return { code: 'formula', obs: 'wrongChoice', msg: '長加寬只有半圈。想一想，要蓋滿還是圍一圈？' };
+          if (p.kind === 'per' && f !== 'sum') return { code: 'formula', obs: 'choseArea', msg: '長 × 寬算的是面積。周長要把四條邊加起來。' };
+          if (p.kind === 'area' && f !== 'area') return { code: 'formula', obs: 'chosePerimeter', msg: '四條邊加起來是周長。面積要用長 × 寬。' };
+          return v === null ? { code: 'answer', msg: '填入算出的數字。' } : v === p.answer ? null : { code: 'answer', msg: p.kind === 'per' ? '四條邊都加了嗎？' : '一排幾格乘上幾排，再算一次。' };
+        },
+        solve: ctx => { ctx.answers.formula = ctx.problem.kind === 'per' ? 'sum' : 'area'; ctx.answers.answer = String(ctx.problem.answer); },
+        say: ex => ex.problem.kind === 'per' ? '沿著四條邊走，邊走邊加。' : '看一排有幾格，再乘上排數。',
+        demoBlank: true, demoIntro: mixIntro, demo: async (D, ex) => { await mixDemo(D, ex, true); await D.chooseOption(ex.problem.kind === 'per' ? 1 : 0); await D.fillAnswer(0, ex.problem.answer); } },
+      { title: '寫單位', ids: ['unit'], hints: ['題目用公分還是公尺？', '量長度用原來的單位，面積要加上「平方」。', '周長用公分或公尺，面積用平方公分或平方公尺。'],
+        think: '先看題目的長度單位，再看有沒有算面積。', together: '一起選答案的單位。', figure: mixFigure,
+        answer: ctx => mixPrompt(ctx) + ctx.choice('unit', ctx.answers.answer ? `答案是 ${esc(ctx.answers.answer)}，單位是？` : '答案的單位是？', [ctx.problem.scale, ctx.problem.scale + '2'].map(k => [k, mixUnits[k]])),
+        check: ctx => !ctx.answers.unit ? { code: 'unit', msg: '選答案的單位。' } : ctx.answers.unit === ctx.problem.unit ? null
+          : { code: 'unit', obs: ctx.problem.kind === 'per' ? 'unitArea' : 'unitLength', msg: ctx.problem.kind === 'per' ? '周長是長度，單位不用平方。' : '面積是蓋滿裡面的大小，單位要加平方。' },
+        solve: ctx => { ctx.answers.unit = ctx.problem.unit; }, say: ex => `${ex.problem.kind === 'per' ? '周長是長度' : '面積是蓋滿的大小'}，用${mixUnits[ex.problem.unit]}。`,
+        demoBlank: true, demoIntro: mixIntro, demo: async (D, ex) => { await mixDemo(D, ex); await D.chooseOption(ex.problem.kind === 'per' ? 0 : 1); } }
+    ],
+    reasons: [['read', '找出題目問什麼'], ['edge', '沿邊走一圈'], ['row', '看一排有幾格'], ['alone', '我自己想']],
+    done: ctx => `${ctx.problem.kind === 'per' ? '周長' : '面積'}是 ${ctx.problem.answer} ${mixUnits[ctx.problem.unit]}。`,
+    chant: '圍一圈算周長，蓋滿算面積', transfer: '桌子貼一圈邊條和鋪滿桌布，各要算什麼？'
   });
 
   // =============== 2-3 周長一樣，面積也一樣嗎 ===============

@@ -30,7 +30,7 @@
     steps: [
       { title: '題目知道什麼', ids: ['known'], hints: ['再讀一次題目，找出數字。', '題目告訴你面積，還有什麼？', ''].map(h => h || '知道面積，要找另一條邊。'),
         think: '老師想：題目告訴我面積，要找邊長。', together: '一起找：題目給了哪些數字？',
-        answer: ctx => `<p class="lesson-prompt" data-read data-say>${esc(ctx.problem.prompt)}</p>${ctx.choice('known', '題目告訴你什麼？', ctx.problem.square ? [['area', '面積，要找邊長'], ['side', '邊長，要找面積'], ['per', '周長']] : [['area', '面積和長，要找寬'], ['two', '長和寬，要找面積'], ['per', '周長']])}`,
+        answer: ctx => `${ctx.settings?.judgeFirst ? '' : `<p class="lesson-prompt" data-read data-say>${esc(ctx.problem.prompt)}</p>`}${ctx.choice('known', '題目告訴你什麼？', ctx.problem.square ? [['area', '面積，要找邊長'], ['side', '邊長，要找面積'], ['per', '周長']] : [['area', '面積和長，要找寬'], ['two', '長和寬，要找面積'], ['per', '周長']])}`,
         check: ctx => !ctx.answers.known ? { code: 'known', msg: '選一個答案。' } : ctx.answers.known === 'area' ? null : { code: 'known', msg: '題目說「面積是……」，所以面積已經知道了。' },
         solve: ctx => { ctx.answers.known = 'area'; }, say: () => '題目告訴我們面積，要找邊長。' },
       { title: '排排看', ids: ['rows'], hints: ['按「加一排」，看看一共幾格。', '一共的格數要剛好等於面積。', '格數太少就加一排，太多就拿掉一排。'],

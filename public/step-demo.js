@@ -21,10 +21,15 @@
   function voice() { try { return window.speech?.voice() || null; } catch { return null; } }
 
   // ---------- 腳本：每一步有幾個畫面，每個畫面一句話和一個動作 ----------
-  function script(type, s, method, ex) {
+  function script(type, s, method, ex, settings = {}) {
     const [a, b] = ex, A = a * b / (type === 'triangle' ? 2 : 1), g = grid(type), opts = C().options;
     const sq = type === 'square';
     const formula = opts(type, 'formula').find(x => x[0] === (type === 'triangle' ? 'half' : 'product'))[1];
+    const first = s === 0 && g && window.areaActs?.util.judgment(type, settings);
+    if (first) return [
+      { say: '蓋滿裡面，算的是面積。', stage: 'figure+chips', chips: first.items.map(x => x[1]), act: async P => { P.pulseFigure(); await P.tapChip(0); } },
+      { say: first.why, stage: 'keep+chips', chips: first.units.map(x => x[1]), act: P => P.tapChip(0) }
+    ];
     if (s === 0) return [
       { say: '先看圖。題目問的是面積。', stage: 'figure+chips', chips: opts(type, 'target').map(x => x[1]), act: async P => { P.pulseFigure(); await P.point('.sd-fig'); } },
       { say: '面積是圖形裡面的大小，所以選這一個。', act: async P => { await P.tapChip(0); } }
@@ -82,7 +87,7 @@
   // ---------- 播放器 ----------
   function mount(host, cfg) {
     const { type, step, method = 'mark', dims = [0, 0, 0], rate = 'normal', recap = '', onEvent = () => {} } = cfg;
-    const ex = cfg.scenes ? [0, 0, 0] : example(type, dims), scenes = cfg.scenes || script(type, step, method, ex);
+    const ex = cfg.scenes ? [0, 0, 0] : example(type, dims), scenes = cfg.scenes || script(type, step, method, ex, cfg.settings);
     host.innerHTML = `<div class="sd" role="group" aria-label="示範動畫">
       <div class="sd-stage" aria-hidden="true"><div class="sd-body"></div><span class="sd-finger">👆</span></div>
       <p class="sd-caption" aria-live="polite" data-read>按「▶ 播放」，看一看怎麼做。</p>
@@ -133,8 +138,8 @@
         }
         if (opts.walk) $('.sd-caption').textContent = $('.sd-ans .subtle').textContent;
       },
-      async chooseFirst() {
-        const el = $('.sd-ans button');
+      async chooseOption(index = 0) {
+        const el = P.els('.sd-ans .choice:last-of-type button')[index];
         await P.tap(el); el.setAttribute('aria-pressed', 'true'); await pause(350 * k());
       },
       async fillAnswer(i, value) {
@@ -145,7 +150,7 @@
       },
       async lightRows(sel, w, h, name) {
         const cells = P.els('.sd-pfig ' + sel), t = token;
-        const line = `${name}：一排 ${w} 格，有 ${h} 排。`;
+        const line = `${name ? name + '：' : ''}一排 ${w} 格，有 ${h} 排。`;
         $('.sd-caption').textContent = line;
         const voiceDone = speak(line, t);
         for (let i = 0; i < h; i++) {
