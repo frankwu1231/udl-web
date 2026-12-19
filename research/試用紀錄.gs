@@ -36,9 +36,15 @@ const OTHER = '其他';
 const SURVEY_ITEMS = ['字看得清楚', '唸給我聽有幫助', '注音有幫助', '知道每一步要做什麼', '圖看得懂', '按點拖拉容易', '給我提示有幫助', '看示範後會自己做', '答錯知道改哪裡', '卡住會按我卡住了', '小方讓我想繼續', '懂我的目標', '看得出有沒有做到', '喜歡蓋章和星星'];
 
 // ---------- 建立工作表（可以重複執行，不會刪資料） ----------
+// 第 40 版：先保留原表的「其他」，新欄位一律接在它後面。
+function recordColumns(name) {
+  const cols = SHEETS[name].concat([[null, OTHER]]);
+  if (name === '每題摘要') cols.push(['askTeacher', '請老師次數']);
+  return cols;
+}
 function setup() {
   const book = SpreadsheetApp.getActiveSpreadsheet();
-  for (const [name, cols] of Object.entries(SHEETS)) header(book, name, cols.map(c => c[1]).concat(OTHER));
+  for (const name of Object.keys(SHEETS)) header(book, name, recordColumns(name).map(c => c[1]));
   header(book, '代號表', CODEBOOK);
   header(book, '學生摘要', []); header(book, '教師摘要', []); header(book, '學生問卷', []);
   return '完成：' + book.getName();
@@ -46,6 +52,11 @@ function setup() {
 function header(book, name, titles) {
   const sh = book.getSheetByName(name) || book.insertSheet(name);
   if (titles.length && sh.getLastRow() === 0) { room(sh, 1, titles.length); sh.getRange(1, 1, 1, titles.length).setValues([titles]).setFontWeight('bold'); sh.setFrozenRows(1); }
+  else if (name === '每題摘要' && titles.length) {
+    room(sh, 1, titles.length);
+    const [old, next] = sh.getRange(1, titles.length - 1, 1, 2).getValues()[0];
+    if (old === OTHER && !next) sh.getRange(1, titles.length).setValues([[titles[titles.length - 1]]]).setFontWeight('bold');
+  }
   return sh;
 }
 // 新工作表預設只有 1000 列、26 欄；寫入前先補足，不然超過範圍會寫不進去
@@ -99,11 +110,12 @@ function doPost(e) {
       (bySheet[r.sheet] = bySheet[r.sheet] || []).push(r);
     });
     for (const [name, list] of Object.entries(bySheet)) {
-      const cols = SHEETS[name], known = new Set(cols.map(c => c[0]).concat('sheet'));
-      const sh = header(book, name, cols.map(c => c[1]).concat(OTHER)), have = savedIds(sh);
+      const cols = recordColumns(name), known = new Set(cols.map(c => c[0]).concat('sheet'));
+      const sh = header(book, name, cols.map(c => c[1])), have = savedIds(sh);
       const values = list.filter(r => !have.has(r.rid.slice(0, 40))).map(r => {
         const extra = Object.fromEntries(Object.entries(r).filter(([k]) => !known.has(k)));
-        return cols.map(c => safe(c[0] === 'rid' ? r.rid.slice(0, 40) : r[c[0]])).concat(safe(Object.keys(extra).length ? JSON.stringify(extra) : ''));
+        const other = Object.keys(extra).length ? JSON.stringify(extra) : '';
+        return cols.map(([k]) => safe(k === null ? other : k === 'rid' ? r.rid.slice(0, 40) : r[k]));
       });
       if (!values.length) continue;
       const start = sh.getLastRow() + 1;

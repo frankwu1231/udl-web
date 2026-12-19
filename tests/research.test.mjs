@@ -122,3 +122,15 @@ test('試用紀錄：超過 1000 列、超過 26 欄也寫得進去；快取過�
   assert.equal(obs.length, 2, '只寫一次');
   assert.equal(obs[1][obs[0].indexOf('實際行為')], "' \t=1+1");
 });
+
+test('第 40 版：每題摘要保留舊欄位，請老師次數另外寫在最後', () => {
+  const { book, api, post } = load(); api.setup();
+  const rows = book.sheets.get('每題摘要').rows;
+  assert.equal(rows[0].pop(), '請老師次數');
+  const old = Array(rows[0].length).fill(''); old[0] = 'old'; old[old.length - 1] = '舊備註'; rows.push(old);
+  post({ key: 'field-2026', rows: [row('每題摘要', { deadClicks: 3, askTeacher: 2, extra: 'test' })] });
+  const [header, previous, data] = rows;
+  const at = header.indexOf('請老師次數');
+  assert.equal(at, header.indexOf('其他') + 1); assert.equal(previous[at - 1], '舊備註');
+  assert.equal(data[at - 2], 3); assert.equal(JSON.parse(data[at - 1]).extra, 'test'); assert.equal(data[at], 2);
+});

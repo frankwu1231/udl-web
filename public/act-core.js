@@ -59,7 +59,7 @@
     const st = pl.steps[s], first = s === 0 && judgment(pl.id, settings);
     const blank = problem => {
       const ex = { answers: {}, state: {}, plugin: pl, settings, method: 'mark', level, hint: () => 0, checked: () => false, invalidate() {}, refreshFigure() {}, rerender() {}, log() {}, problem };
-      ex.choice = (id, title, items) => `<fieldset class="choice"><legend>${title}</legend><div class="options">${items.map(x => `<button type="button" aria-pressed="${ex.answers[id] === x[0]}">${x[1]}</button>`).join('')}</div></fieldset>`;
+      ex.choice = (id, title, items) => `<fieldset class="choice"><legend>${title}</legend><div class="options">${items.map(x => `<button type="button" aria-pressed="${ex.answers[id] === x[0]}">${unitLabel(pl.id, x[1])}</button>`).join('')}</div></fieldset>`;
       return ex;
     };
     // 這一步做完時填的數字（選項不算，選項本來就會一樣）
@@ -116,6 +116,14 @@
       solve: a => { a[key] = per ? border : area; a.unitFirst = unit; } };
   }
 
+  // 第 40 版：圖示只補充形狀，按鈕名稱和朗讀沿用原文字。
+  function unitLabel(id, text) {
+    if (!/^(?:(?:平方)?公[分尺]|格|塊)$/.test(text) || pkgOf(id)?.id !== 'area') return text;
+    const square = text.startsWith('平方');
+    const mark = ['格', '塊'].includes(text) ? '<rect x="4" y="4" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none"/>' : square ? '<rect x="4" y="4" width="16" height="16" fill="currentColor"/>' : '<path d="M2 12H22M2 7V17M22 7V17" fill="none" stroke="currentColor" stroke-width="2.5"/>';
+    return `<svg class="unit-icon" aria-hidden="true" focusable="false" width="24" height="24" viewBox="0 0 24 24">${mark}</svg>${text}`;
+  }
+
   // 第 40 版：紙本題只標已知的長度，未知邊不放進圖形或朗讀文字。
   function paperRect(w, h, scale = 'cm', unknown = '') {
     const label = scale === 'm' ? '公尺' : '公分';
@@ -146,5 +154,5 @@
 
   window.areaActs = { get UNITS() { return P.units; }, get LIST() { return P.activities; }, get PATHS() { return P.paths; }, get pkg() { return P; }, packages: PKGS, use, pkgOf,
     plugins, available, register, demoScenes, get: id => plugins[id] || null, info: id => allActs().find(a => a.id === id) || null,
-    util: { paperRect, paperTask, judgment, esc, pick, shuffle, rectCells, key, gridSVG, outlineOf, bounds, num, fieldHtml } };
+    util: { unitLabel, paperRect, paperTask, judgment, esc, pick, shuffle, rectCells, key, gridSVG, outlineOf, bounds, num, fieldHtml } };
 })();

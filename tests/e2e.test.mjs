@@ -49,7 +49,7 @@ async function publish(settings) {
     c.map = { assigned: window.areaActs.packages[map.pkg || 'area'].activities.map(a => a.id), sequential: false, path: 'all', ...map };
     await fetch('/api/teacher/lessons', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'draft', config: c }) });   // 第 31 版：發布也會更新草稿（和教師頁一樣）
     return (await fetch('/api/teacher/lessons', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'published', config: c }) })).status;
-  }, { flow: 'seven', keep: [0, 1, 2, 3], support: 'full', labels: 'reveal', ai: true, reward: false, sound: false, hintGate: false, mode: 'self', goalKind: 'hints', confidence: true, selfAsk: true, badges: true, voice: false, rest: 0, handsOn: false, methods: ['mark', 'row', 'self'], zhuyin: false, textSize: 'normal', contrast: false, video: 'hint', difficulty: 'standard', convert: false, srlAsk: 'first', lessonGoal: 0, stepNames: {}, attention: false, simple: false, tour: false, practice: false, demoFirst: false, modeLadder: false, mixReview: 0, paperLast: 0, ...settings });
+  }, { flow: 'seven', keep: [0, 1, 2, 3], support: 'full', labels: 'reveal', ai: true, reward: false, sound: false, hintGate: false, mode: 'self', goalKind: 'hints', confidence: true, selfAsk: true, badges: true, voice: false, rest: 0, handsOn: false, methods: ['mark', 'row', 'self'], zhuyin: false, textSize: 'normal', contrast: false, video: 'hint', difficulty: 'standard', convert: false, srlAsk: 'first', lessonGoal: 0, stepNames: {}, attention: false, simple: false, tour: false, practice: false, judgeFirst: false, autoRead: false, leastPrompt: false, calcAid: 'off', demoFirst: false, modeLadder: false, mixReview: 0, paperLast: 0, ...settings });
   await page.close(); assert.equal(status, 200);
 }
 async function student(shape, settings = {}, viewport = { width: 820, height: 1180 }, opts = {}) {
@@ -230,7 +230,13 @@ test('教師觀察：摘要表與 CSV（中文欄位、英數檔名、學生選�
   const csv = fs.readFileSync(await d.path(), 'utf8');
   assert.match(csv, /"時間","圖形","第幾題","步驟","事件","是否答對","錯在哪裡","提示層級","學生的選擇或內容"/);
   assert.match(csv, /"看題目","步驟檢核","否","要找什麼","0","沿著邊走一圈的長度"/);
-  assert.match(csv, /"課綱代碼","第一次動作秒數","無效點擊次數"\r\n/);
+  // 第 40 版：原先 28 欄逐欄固定，新欄位只能追加在最後。
+  const head = csv.replace(/^\uFEFF/, '').split('\r\n')[0].slice(1, -1).split('","');
+  assert.deepEqual(head, ['時間', '圖形', '第幾題', '步驟', '事件', '是否答對', '錯在哪裡', '提示層級', '學生的選擇或內容', '支持程度', '回應方式', '解題流程', '難度', '教學階段', '研究階段', '目標', '把握', '是否達標', '自己判斷', '本題提示數', '一次答對步數', '作答秒數', '得到的章', '單元', '活動編號', '課綱代碼', '第一次動作秒數', '無效點擊次數',
+    '活動代碼', '題目', '作答數字', '作答單位', '數字答對', '單位答對', '複習題', '自動播放', '協助層級', '計算輔助', '使用計算輔助', '請老師次數']);
+  const cells = csv.split('\r\n').find(line => line.includes('"步驟檢核"')).slice(1, -1).split('","');
+  assert.equal(cells.length, head.length);
+  assert.deepEqual(cells.slice(24,29), ['3-1','S-4-3、R-4-3','','','rectangle']);
   assert.match(await p.text('#exportResult'), /已經下載 CSV 檔/);
 });
 
@@ -3326,4 +3332,185 @@ test('第 40 版：例題漸撤只依一般題調整，獨立作答不改進度�
   assert.equal(records.filter(r => r.event === '整題完成').length, 1);
   assert.equal(records.filter(r => r.badges).length, 1);
   assert.deepEqual(p.errors, []); await page.context().close();
+});
+
+test('第 40 版：最少協助逐層給提示、示範、答錯再請老師，關閉影片改提供老師和休息', { skip: skip || !distReady }, async () => {
+  for (const video of ['hint', 'off']) {
+    const p = await student('rectangle', { video, leastPrompt: true, tryFirst: true, buddy: false, fading: false }), { page } = p;
+    await p.start();
+    for (let i = 1; i <= 3; i++) {
+      await page.click('#stuck0');
+      assert.match(await p.text('#hintText0'), new RegExp('提示 ' + i + '／3'));
+      assert.equal(await page.$('[data-stuck-pick], .video-slot'), null);
+    }
+    await page.click('#stuck0');
+    if (video !== 'off') {
+      await page.waitForSelector('#videoSlot0 .sd-play');
+      assert.equal(await page.$('[data-stuck-pick="teacher"]'), null);
+      await p.choose('target', 'border'); await p.check(); await page.click('#stuck0');
+    } else assert.equal(await page.$('.video-slot'), null);
+    assert.deepEqual(await page.$$eval('[data-stuck-pick]', xs => xs.map(x => x.dataset.stuckPick)), ['teacher', 'rest']);
+    await page.click('[data-stuck-pick="teacher"]');
+    const events = (await read40(page)).filter(r => r.event === '卡住時選擇');
+    assert.deepEqual(events.map(r => r.ladder), video === 'off' ? [1,2,3,5,5] : [1,2,3,4,5,5]);
+    assert.equal(events.at(-1).askTeacher, 1); assert.match(events.at(-1).choice, /請老師/);
+    assert.deepEqual(p.errors, []); await page.context().close();
+  }
+});
+
+test('第 40 版：連加條逐排操作才出現總和，九九表只亮一列，請老師次數送到研究摘要', { skip: skip || !distReady }, async () => {
+  const p = await student('rectangle', { flow: 'three', calcAid: 'add', leastPrompt: true, video: 'off', fading: false, buddy: false,
+    __research: { url: '', key: '', teachers: 4, students: 6, server: true } }), { page } = p;
+  await pickWho(page, { teacher: 'T03', num: '04' }); await page.waitForFunction(() => window.areaResearch.active());
+  await p.start();
+  const { a, b } = await page.evaluate(async () => (await (await fetch('/api/lessons')).json()).config.rectangle.problems[0]);
+  assert.equal(await page.locator('.calc-toggle').count(), 2);
+  const box = page.locator('[data-calc="5"]'); await box.locator('.calc-toggle').click();
+  for (let i = 1; i <= b; i++) {
+    assert.equal(await box.locator('.calc-sum').innerText(), Array(i).fill(a).join(' + ') + (i > 1 ? ' = ' + a*i : ''));
+    if (i < b) { assert.ok(!(await box.innerText()).includes(String(a*b))); await box.locator('[data-add]').click(); }
+  }
+  assert.ok(await box.locator('[data-add]').isDisabled());
+  for (let i = 0; i < 4; i++) await page.click('#stuck5');
+  await page.click('[data-stuck-pick="teacher"]');
+  await p.choose('formula','product'); await page.fill('#a',String(a)); await page.fill('#b',String(b)); await page.fill('#total',String(a*b));
+  await p.check(); await p.next(); await p.choose('unit','cm2'); await p.check(); await finish40(p);
+  const records = await read40(page);
+  assert.deepEqual(records.filter(r => r.event === '計算輔助').map(r => r.aid), Array(b).fill('add'));
+  assert.equal(records.find(r => r.event === '整題完成').askTeacher, 1);
+  await page.waitForFunction(async () => (await (await fetch('/api/teacher/research?student=T03-S04')).json()).events.some(r => r.sheet === '每題摘要' && r.askTeacher === 1));
+  assert.deepEqual(p.errors, []); await page.context().close();
+  const q = await student('rectangle', { flow: 'three', calcAid: 'times', buddy: false }); await q.start();
+  await q.page.click('[data-calc="4"] .calc-toggle');
+  assert.equal(await q.page.locator('.times-table tbody tr').count(), 9);
+  assert.deepEqual(await q.page.locator('.times-table .related th').allTextContents(), [String(a)]);
+  assert.deepEqual(q.errors, []); await q.page.context().close();
+});
+
+test('第 40 版：單位圖示不改朗讀、無障礙名稱和紀錄，先判斷與外掛都使用', { skip: skip || !distReady }, async () => {
+  const p = await student('rectangle', { judgeFirst: true, buddy: false }), { page } = p;
+  await p.start();
+  const unit = page.locator('[data-choice-group="unitFirst"]');
+  assert.ok(await unit.getByRole('button', { name: '公分', exact: true }).locator('svg[aria-hidden="true"] path').count());
+  assert.ok(await unit.getByRole('button', { name: '平方公分', exact: true }).locator('svg[aria-hidden="true"] rect').count());
+  await page.evaluate(() => {
+    window.lines = []; speechSynthesis.speak = u => { window.lines.push(u.text); queueMicrotask(() => u.onend?.()); };
+    document.querySelector('.unit-icon').innerHTML += '<title>不能唸的圖示</title>';
+  });
+  await page.click('#read'); const lines = await page.evaluate(() => window.lines);
+  assert.ok(lines.includes('平方公分') && lines.includes('公分')); assert.doesNotMatch(lines.join(''), /圖示/);
+  await p.choose('target','inside'); await p.choose('unitFirst','cm');
+  assert.ok((await read40(page)).some(r => r.event === '步驟檢核' && r.choice.includes('公分') && !r.choice.includes('圖示')));
+  assert.deepEqual(p.errors, []); await page.context().close();
+  const q = await act('squareMeter', { mode: 'demo' }); await q.page.click('#demo0'); await q.next();
+  assert.equal(await q.page.locator('.choice .unit-icon rect').count(), 6);
+  assert.deepEqual(q.errors, []); await q.page.context().close();
+});
+
+test('第 40 版：表面積和分數預設不新增計算按鈕、圖示或自動示範', { skip: skip || !distReady }, async () => {
+  for (const [id,map] of [['cuboid',SURFACE_MAP],['frRead',FRAC_MAP(['frRead'])]]) {
+    const p = await act(id, map);
+    assert.ok(await p.page.$('#check')); assert.ok(await p.page.$('#stuck0'));
+    assert.equal(await p.page.$('.calc-toggle,.unit-icon,.video-slot,.mode-demo'), null);
+    await p.page.click('#stuck0'); assert.ok(await p.page.$('[data-stuck-pick="hint"]'));
+    assert.deepEqual(p.errors, []); await p.page.context().close();
+  }
+});
+
+// 第 40 版：瀏覽器中的可控語音，逐句記下示範與自動讀題是否同時播放。
+function voice40() {
+  window.lines40 = []; window.overlap40 = 0; window.cancel40 = 0;
+  window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
+  speechSynthesis.getVoices = () => [{ lang: 'zh-TW', name: '測試中文' }];
+  speechSynthesis.cancel = () => { if (window.playing40) window.cancel40++; window.playing40 = null; };
+  speechSynthesis.speak = u => {
+    if (window.playing40) window.overlap40++;
+    window.playing40 = u;
+    const demo = !!document.querySelector('[data-auto-playing]');
+    window.lines40.push({ text: u.text, demo, lang: u.voice.lang });
+    if (demo) setTimeout(() => { if (window.playing40 === u) { window.playing40 = null; u.onend?.(); } }, 35);
+  };
+}
+test('第 40 版：輕度智能障礙建議全部開啟，先播示範再朗讀，選項不唸、按鈕停止', { skip: skip || !distReady }, async () => {
+  await setup(); const teacher = await browser.newPage(); await teacher.goto(base + '/teacher.html');
+  const mid = await teacher.evaluate(() => window.learningFlow.PROFILES.mid.settings); await teacher.close();
+  const p = await student('rectangle', mid, undefined, { init: voice40 }), { page } = p;
+  await p.start(); await page.waitForSelector('.sd-end:not([hidden])');
+  await page.waitForFunction(() => window.lines40.some(l => !l.demo));
+  const data = await page.evaluate(() => {
+    const clean = sel => { const el = document.querySelector(sel).cloneNode(true); el.querySelectorAll('rt,.say').forEach(e => e.remove()); return el.textContent.trim(); };
+    return [window.lines40,window.overlap40,window.cancel40,window.speech.fix(clean('.lesson-prompt') + ' ' + clean('.answer legend'))];
+  });
+  const [lines,overlap,cancelled,expected] = data;
+  assert.ok(lines.length > 1 && lines.slice(0,-1).every(l => l.demo && l.lang === 'zh-TW'));
+  assert.deepEqual(lines.at(-1), { text: expected, demo: false, lang: 'zh-TW' });
+  assert.equal(overlap,0); assert.equal(cancelled,0);
+  await p.choose('target','inside');
+  assert.equal(await page.evaluate(() => window.cancel40),1);
+  assert.equal(await page.isVisible('.cue'),false);
+  assert.deepEqual(p.errors, []); await page.context().close();
+});
+
+test('第 40 版：自動讀題只在換步時唸，沒有中文語音不唸，挑戰題只唸題幹', { skip: skip || !distReady }, async () => {
+  const p = await student('rectangle', { autoRead: true, simple: true, buddy: false, fading: false }, undefined, { init: voice40 }), { page } = p;
+  await p.start(); assert.equal(await page.evaluate(() => lines40.length),1);
+  await page.click('#stuck0'); assert.equal(await page.evaluate(() => lines40.length),1);
+  await p.choose('target','inside'); await p.check(); await p.next();
+  assert.equal(await page.evaluate(() => lines40.length),2);
+  assert.deepEqual(p.errors, []); await page.context().close();
+  const q = await student('square', { autoRead: true, buddy: false }, undefined, { init: voice40 });
+  await q.page.evaluate(() => { speechSynthesis.getVoices = () => [{ lang:'en-US',name:'English' }]; });
+  await q.start(); assert.equal(await q.page.evaluate(() => lines40.length),0); await q.page.context().close();
+  await publish({ autoRead: true, lessonGoal: 2, paperLast: 2, calcAid: 'add' });
+  const r = await browser.newPage(); await r.addInitScript(voice40); await r.goto(base + '/seven.html?a=square'); await r.waitForSelector('#paper');
+  assert.deepEqual(await r.evaluate(() => lines40.map(l => l.text)), [await r.evaluate(() => speech.fix(document.querySelector('.lesson-prompt').firstChild.textContent))]);
+  await r.click('.calc-toggle'); assert.equal(await r.evaluate(() => window.cancel40),1);
+  await write40(r,1,'cm'); assert.ok((await read40(r)).find(x => x.event === '獨立作答').aidUsed);
+  await r.close();
+});
+
+test('第 40 版：紙本連加按邊、按 L 形逐排算，找邊長不能提前顯示未知數', { skip: skip || !distReady }, async () => {
+  await setup(); const page = await browser.newPage();
+  const open = async (id, difficulty, calcAid = 'add') => {
+    await publish({ difficulty, calcAid, lessonGoal:2, paperLast:2, buddy:false });
+    await page.goto(base + '/seven.html?a=' + id); await page.waitForSelector('#paper');
+    assert.equal(await page.locator('#paper .unit-icon').count(),2);
+    await page.click('.calc-toggle');
+    return page.evaluate(() => JSON.parse(sessionStorage.getItem('area-run-v40')).paper.problem);
+  };
+  const { size: [a,b] } = await open('perimeter','standard');
+  assert.equal(await page.locator('.calc-sides span').count(),4);
+  for (let i = 0; i < 3; i++) { assert.ok(!(await page.innerText('.calc-body')).includes(String(2*(a+b)))); await page.click('[data-add]'); }
+  assert.equal(await page.innerText('.calc-sum'), [a,b,a,b].join(' + ') + ' = ' + 2*(a+b));
+  const { W,H,cw,ch } = await open('composite','standard');
+  for (let i=1; i<H; i++) await page.click('[data-add]');
+  assert.equal(await page.innerText('.calc-sum'), [...Array(ch).fill(W-cw),...Array(H-ch).fill(W)].join(' + ') + ' = ' + (W*H-cw*ch));
+  const rect = await open('inverse','standard');
+  assert.equal(await page.innerText('.calc-sum'),String(rect.a)); assert.match(await page.innerText('.calc-body'),new RegExp(String(rect.area)));
+  const sq = await open('inverse','challenge');
+  assert.equal(await page.innerText('.calc-sum'),'1'); assert.ok(!(await page.innerText('.calc-sum')).includes(String(sq.b)));
+  await open('inverse','challenge','times'); assert.equal(await page.locator('.related').count(),0);
+  await page.click('[data-row="2"]'); assert.deepEqual(await page.locator('.related th').allTextContents(),['2']);
+  await page.close();
+});
+
+test('第 40 版：複合圖形用自己填的長寬連加，分塊後才合計，混合題依題意選加法', { skip: skip || !distReady }, async () => {
+  const p = await act('composite', { difficulty: 'standard', calcAid: 'add', buddy: false, fading: false }), { page } = p;
+  await p.choose('cut','v'); await p.check(); await p.next();
+  for (const [i,b] of [[0,5],[1,3]]) {
+    await page.click('.calc-toggle'); assert.equal(await page.$('.calc-sum'),null);
+    await page.fill('#l'+i,'3'); await page.fill('#w'+i,String(b));
+    assert.equal(await p.text('.calc-sum'),'3');
+    for (let j=1; j<b; j++) await page.click('[data-add]');
+    assert.ok((await p.text('.calc-sum')).endsWith(' = ' + 3*b));
+    await page.fill('#a'+i,String(3*b)); await p.check(); await p.next();
+  }
+  await page.click('.calc-toggle'); assert.equal(await p.text('.calc-sum'),'15');
+  await page.click('[data-add]'); assert.equal(await p.text('.calc-sum'),'15 + 9 = 24');
+  assert.deepEqual(p.errors, []); await page.context().close();
+  const q = await act('mixAP', { calcAid: 'add' });
+  const per = /周長|一圈/.test(await q.text('.lesson-prompt'));
+  await q.choose('judge', per ? 'per' : 'area'); await q.check(); await q.next(); await q.page.click('.calc-toggle');
+  assert.equal(await q.text('[data-add]'),per ? '再加一條邊' : '再加一排');
+  assert.deepEqual(q.errors, []); await q.page.context().close();
 });

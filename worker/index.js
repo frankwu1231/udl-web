@@ -261,7 +261,7 @@ const RESEARCH_SHEETS=new Set(['場次','操作紀錄','每題摘要','教師設
 const RECORDS_PER_DAY=20000;
 // 研究紀錄只收已知欄位（白名單）：學生自己打的文字、不認得的欄位都不存。teacher 寫的備註（note、evidence、fix）照收，姓名在前端已先遮蔽。
 const RECORD_KEYS=new Set(('rid sheet time version sessionId teacher student sessionNo classCode phase activity actId cycle step stepTitle event mode studyPhase correct hintLevel action detail '+
-'prompt answerNum answerUnit numCorrect unitCorrect review auto lessonGoal judgeFirst demoFirst modeLadder autoRead leastPrompt paperLast mixReview calcAid '+
+'ladder aid aidUsed askTeacher prompt answerNum answerUnit numCorrect unitCorrect review auto lessonGoal judgeFirst demoFirst modeLadder autoRead leastPrompt paperLast mixReview calcAid '+
 'siteVersion shape shapeKey support response method flow difficulty tutorStage teacherId studentId '+
 'aid answer attempt attentionReminds badges browser buddyAccepted buddyHelp buddyHelpText buddyOffers buddyReact buddyStuck buddyWrong by camFeel camFeelText cameraConsent carriedFrom cause changes checkGoal checked choice completed confidence corrected decision device different dimensions error errors evidence example fadeLevel fallback finding firstTry frame from fullExample fun funText goal goalKind goalMet group hasCamera helped hints idle index issue judgment kind learnerJudgment level levelText maxHintLevel message minutes model monitors mood moodText nextAction nextMethod nextStep note obs on online operation outcome page part presentation promptVersion provider reason result score screen seconds secs selfMet selfReportedCheck skipped source stage start steps streak stuckPressed studentMarked tag tagText teacherHelp text times to value watched where why wrong cue '+
 'studentMarked wroteWords answers favorite hardest again assist engage timing buddyUseful camAccurate assists fix buddy buddyWait buddyVoice attention attentionSec zhuyin textSize contrast video ai fading selfAsk rest simple simpleShow tour guide practice firstActionSecs deadClicks').split(' '));
@@ -283,6 +283,10 @@ function cleanRecordObject(obj,depth){
   const o={};
   for(const [k,v] of Object.entries(obj)){
     if(!RECORD_KEYS.has(k))continue;
+    if(k==='ladder'&&![1,2,3,4,5].includes(v))continue;
+    if(k==='aid'&&!['add','times','zhuyin','textSize','contrast'].includes(v))continue;
+    if(k==='aidUsed'&&typeof v!=='boolean')continue;
+    if(k==='askTeacher'&&(!Number.isSafeInteger(v)||v<0))continue;
     if(k==='prompt'&&(typeof v!=='string'||v.length>120||!paperPrompts.some(re=>re.test(v))))continue;
     if(['judgeFirst','demoFirst','modeLadder','autoRead','leastPrompt'].includes(k)&&!['開','關',true,false].includes(v))continue;
     if(k==='lessonGoal'&&![0,2,3,5,8,10].includes(v))continue;

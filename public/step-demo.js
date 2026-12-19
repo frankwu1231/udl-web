@@ -243,13 +243,13 @@
         if (st === 'calc') body.insertAdjacentHTML('beforeend', '<p class="sd-calc"></p>');
       } else if (scene.fig) { figOpts = { ...figOpts, ...scene.fig }; drawFigure(); }
       body.querySelectorAll('.sd-chips,.sd-input').forEach(e => e.remove());
-      if (st.includes('chips') && scene.chips) body.insertAdjacentHTML('beforeend', `<div class="sd-chips">${scene.chips.map(c => `<span class="sd-chip">${c}</span>`).join('')}</div>`);
+      if (st.includes('chips') && scene.chips) body.insertAdjacentHTML('beforeend', `<div class="sd-chips">${scene.chips.map(c => `<span class="sd-chip">${window.areaActs?.util.unitLabel(type, c) ?? c}</span>`).join('')}</div>`);
       if (st.includes('input')) body.insertAdjacentHTML('beforeend', `<p class="sd-input">${scene.label || ''} <b></b></p>`);
     }
     function speak(text, t) {
       return new Promise(resolve => {
         const fallback = () => setTimeout(resolve, Math.max(1600, text.length * 230) * k());
-        if (!('speechSynthesis' in window)) return fallback();
+        if (!('speechSynthesis' in window) || (cfg.settings?.autoRead && window.areaActs?.pkgOf(type)?.id === 'area' && !voice())) return fallback();
         try {
           speechSynthesis.cancel();
           const u = new SpeechSynthesisUtterance(window.speech ? window.speech.fix(text) : text); u.lang = 'zh-TW'; u.rate = slow ? 0.6 : 0.9; const v = voice(); if (v) u.voice = v;

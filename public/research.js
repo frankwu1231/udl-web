@@ -163,7 +163,7 @@
     // 第 40 版：獨立作答只傳教材產生的題目、數值與單位代碼，不帶輸入原文或反思。
     if (event === '獨立作答') {
       const { prompt, answerNum, answerUnit, numCorrect, unitCorrect, secs, review } = r;
-      enqueue('操作紀錄', { ...base, detail: JSON.stringify({ prompt, answerNum, answerUnit, numCorrect, unitCorrect, secs, review }) });
+      enqueue('操作紀錄', { ...base, detail: JSON.stringify({ prompt, answerNum, answerUnit, numCorrect, unitCorrect, secs, review, ...(r.aidUsed ? { aidUsed: true } : {}) }) });
       flush(); return;
     }
     enqueue('操作紀錄', { ...base, correct: r.correct === undefined ? '' : r.correct ? '是' : '否', hintLevel: r.hintLevel ?? '', action: r.action || '', detail: JSON.stringify(rest).slice(0, 1500) });
@@ -176,7 +176,7 @@
     enqueue('每題摘要', { activity: r.shape || '', actId: r.actId || '', cycle: r.cycle, mode: r.mode || '', studyPhase: r.studyPhase || '', secs: r.secs ?? '', errors: r.errors ?? '', hints: r.hints ?? '', firstTry: r.firstTry ?? '', steps: r.steps ?? '', firstActionSecs: r.firstActionSecs ?? '', deadClicks: r.deadClicks ?? '',
       goal: r.goal || '', goalMet: r.goalMet === undefined ? '' : r.goalMet ? '是' : '否', selfMet: r.selfMet || '', confidence: r.confidence || '', badges: (r.badges || []).join('、'),
       buddyOffers: count('小幫手', ['主動問要不要幫忙', '同一步做很久']), buddyAccepted: count('小幫手', ['接受提示', '小幫手：接受']), buddyStuck: count('小幫手', ['主動打開我卡住了', '連續答錯，打開我卡住了']),
-      attentionReminds: count('小幫手', ['專心提醒']), teacherHelp: count('教師即時紀錄', ['help']), buddyWrong: count('教師即時紀錄', ['wrongBuddy']), stuckPressed: count('我卡住了') });
+      attentionReminds: count('小幫手', ['專心提醒']), teacherHelp: count('教師即時紀錄', ['help']), buddyWrong: count('教師即時紀錄', ['wrongBuddy']), stuckPressed: count('我卡住了'), askTeacher: r.askTeacher ?? 0 });
   }
   // 老師這次的設定：每個活動每次上課記一筆，設定改了再記
   function settingsRow() {

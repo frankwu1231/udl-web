@@ -104,7 +104,7 @@
       { title: '鋪鋪看', ids: ['tiles'], hints: ['點一個空的位置，放一塊小方塊。', '看看還有沒有空的地方（閃爍的地方）。', '從左上開始，一排一排鋪，鋪到沒有空隙。'],
         think: '老師從左上開始，一排一排鋪。', together: '一起鋪：一塊一塊放，不要留空。',
         figure: ctx => tileFig(ctx, { clickable: true, pulse: ctx.hint(1) >= 2 }),
-        answer: ctx => { const [w, h] = ctx.problem.size, n = (ctx.state.tiles || []).length; return `<p data-read data-say>點長方形裡空的位置，放一塊小方塊。再點一次可以拿掉。</p><p class="ac-tally" role="status" data-read data-say>已經鋪了 <b>${n}</b> 塊${n < w * h ? `，還有 <b>${w * h - n}</b> 個空位` : '，鋪滿了'}。</p>${n < w * h ? '<div class="actions"><button type="button" id="tileRow" class="primary-soft">鋪滿下一排</button></div>' : ''}`; },
+        answer: ctx => { const [w, h] = ctx.problem.size, n = (ctx.state.tiles || []).length; return `<p data-read data-say>${ctx.settings?.simple ? '點空格鋪方塊，再點就拿掉。' : '點長方形裡空的位置，放一塊小方塊。再點一次可以拿掉。'}</p><p class="ac-tally" role="status" data-read data-say>已經鋪了 <b>${n}</b> 塊${n < w * h ? `，還有 <b>${w * h - n}</b> 個空位` : '，鋪滿了'}。</p>${n < w * h ? '<div class="actions"><button type="button" id="tileRow" class="primary-soft">鋪滿下一排</button></div>' : ''}`; },
         bind: ctx => {
           document.querySelectorAll('#figure1 [data-tile-at]').forEach(el => el.onclick = () => { const t = ctx.state.tiles = ctx.state.tiles || [], k = el.dataset.tileAt, i = t.indexOf(k); if (i >= 0) t.splice(i, 1); else t.push(k); ctx.invalidate(1); ctx.rerender(); });
           // 第 25 版：一次鋪一排，跳來跳去點的學生可以改用這個
