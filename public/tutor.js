@@ -16,7 +16,7 @@
 
   const research = () => window.areaResearch;
   const stage = () => { const r = research(); if (!r || !api || !r.active?.() || r.phase?.() !== 'BC') return ''; return r.tutorStage?.(api.act()) || ''; };
-  const on = () => !!stage() && api.mode() !== 'probe';
+  const on = () => !!stage() && api.mode() !== 'probe' && !['paper', 'summary'].includes(api.phase());
 
   // ---------- 畫面 ----------
   function mount() {

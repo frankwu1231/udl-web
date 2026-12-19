@@ -32,6 +32,11 @@
 
     if (rect) {
       body += poly([A, B, [B[0], top], [ox, top]], '#a9c7ff', insidePulse);
+      // 第 40 版：實色長方形會蓋住背景格線，提示時在圖內補畫。
+      if (gridLines && pulse) {
+        for (let i = 1; i < b; i++) body += line([ox + i * u, top], [ox + i * u, y], EDGE, 1);
+        for (let i = 1; i < h; i++) body += line([ox, top + i * u], [B[0], top + i * u], EDGE, 1);
+      }
     } else if (t === 'triangle') {
       body += poly([A, B, C], '#a9c7ff', insidePulse);
       if (frame > 0) {

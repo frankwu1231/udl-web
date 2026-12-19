@@ -26,9 +26,101 @@
   let probeDims = null, studyPhase = '', voices = {}, recorder = null, startedAt = 0, videoOpen = new Set();
   let stuckOpen = null, stuckNote = {};   // 第 20 版：「我卡住了」面板開在哪一步、請老師後的訊息
   // 把畫面上的文字取出來（去掉注音與小喇叭），用在紀錄與朗讀
-  const clean = el => { if (!el) return ''; const c = el.cloneNode(true); c.querySelectorAll('rt,.say').forEach(x => x.remove()); return c.textContent.replace(/^✓\s*/, '').trim(); };
+  const clean = el => { if (!el) return ''; const c = el.cloneNode(true); c.querySelectorAll('rt,.say,.unit-icon').forEach(x => x.remove()); return c.textContent.replace(/^✓\s*/, '').trim(); };
   const chosenText = id => String(answers[id] ?? '').split(',').filter(Boolean).map(v => clean(document.querySelector(`[data-choice="${id}"][data-value="${v}"]`))).join('、');
-  const mode = () => settings.mode || 'self';
+  // 第 40 版：一般題、自己挑戰題和額外複習分開計數。階段只跟著一般題前進。
+  const guided = () => type && ACT.pkgOf(type)?.id === 'area' && settings.mode !== 'probe' && !['A', 'maintain'].includes(window.areaResearch?.phase());
+  const ladder = () => guided() && settings.modeLadder && window.areaResearch?.phase() !== 'BC';
+  const separate = () => phase === 'paper' || phase === 'summary';
+  const freshRun = () => ({ normal: 0, challenges: 0, reviews: 0, nextKind: 'area', results: [] });
+  let run = freshRun(), paper = null, stageIndex = 0;
+  const mode = () => separate() ? 'self' : (ladder() && ['demo', 'together'][stageIndex]) || settings.mode || 'self';
+  const supportsPaper = id => ['rectangle', 'square'].includes(id) || !!ACT.get(id)?.paper;
+  const paperCount = () => supportsPaper(type) ? F.paperCount(settings.lessonGoal, { paperLast: settings.paperLast, modeLadder: ladder() }) : 0;
+  const scheduled = () => guided() && settings.lessonGoal > 0 && (ladder() || (supportsPaper(type) && settings.paperLast > 0) || settings.mixReview > 0);   // 挑戰題全讓給示範、一起做時，題數也用同一種算法
+  const extended = () => guided() && (scheduled() || settings.modeLadder || settings.demoFirst || settings.leastPrompt || settings.calcAid !== 'off');
+  const unitNames = { cm: '公分', cm2: '平方公分', m: '公尺', m2: '平方公尺' };
+  function paperTask({ id, problem }) {
+    if (ACT.get(id)) return ACT.get(id).paper(problem);
+    const { a, b } = problem;
+    const known = id === 'square' ? `正方形邊長 ${a} 公分` : `長方形長 ${a} 公分、寬 ${b} 公分`;
+    return ACT.util.paperTask(known + '，面積是多少？', ACT.util.paperRect(a, b), a * b, 'cm2');
+  }
+  function reviewId() {
+    const { avail, assigned } = mapState(), pos = avail.findIndex(a => a.id === type);
+    const ids = avail.slice(0, Math.max(0, pos)).map(a => a.id).filter(id =>
+      assigned.includes(id) && ACT.pkgOf(id)?.id === ACT.pkgOf(type)?.id && supportsPaper(id));
+    const preferred = ids.filter(id => id === 'mixAP' || (id === 'perimeter') === (run.nextKind === 'per'));
+    return F.shuffle(preferred.length ? preferred : ids)[0];
+  }
+  function startPaper(id, review) {
+    const i = review ? run.reviews : index, plugin = ACT.get(id);
+    let problem;
+    if (!plugin) {
+      const { a, b } = lessons[id].problems[i % lessons[id].problems.length];
+      problem = { a: Number(a), b: Number(b) };
+    } else problem = review ? plugin.makeProblem(level(), i, Math.random, { kind: run.nextKind }) : makeActivityProblem();
+    paper = { id, review, problem, value: '', unit: '', start: Date.now() };
+    if (review) run.nextKind = id === 'perimeter' || problem.kind === 'per' ? 'area' : 'per';
+    calc = {}; phase = 'paper'; startedAt = 0; videoOpen.clear(); workedSet = null; keepProblem = false; retryQ = false;
+    answers = {}; pState = {}; hintLevel.fill(0); hintsUsed = errors = 0; checked.clear();
+    render(); focus();
+  }
+  function advanceLesson(afterNormal = false) {
+    if (scheduled()) {
+      if (afterNormal && run.normal % 2 === 0 && run.reviews < settings.mixReview) {
+        const id = reviewId();
+        if (id) return startPaper(id, true);
+      }
+      if (doneHere() >= settings.lessonGoal) {
+        phase = 'summary'; startedAt = 0; render(); focus(); return;
+      }
+      if (doneHere() >= settings.lessonGoal - paperCount()) return startPaper(type, false);
+    }
+    startQuestion(); focus();
+  }
+  function paperView() {
+    const q = paperTask(paper), { review, id, result } = paper;
+    const label = review ? `複習題 ${run.reviews + (result ? 0 : 1)}（不算在這次的題數裡）` : `這次：第 ${doneHere() + (result ? 0 : 1)}／${settings.lessonGoal} 題`;
+    shell('自己挑戰題：像紙本一樣，自己想、自己寫', `<div id="paper" data-act="${id}" data-review="${review}">
+      <p class="lesson-goal" data-read>${label}</p><p class="lesson-prompt" data-read data-say>${esc(q.prompt)}</p>
+      <div class="figure">${q.figure}</div>
+      <label class="field"><span data-read>數字</span><input id="paperNum" inputmode="decimal" maxlength="12" autocomplete="off" value="${esc(paper.value)}" ${result ? 'disabled' : ''}></label>
+      <fieldset class="choice"><legend data-read>單位</legend><div class="options">${q.units.map(u => `<button data-paper-unit="${u}" aria-pressed="${paper.unit === u}" ${result ? 'disabled' : ''}>${ACT.util.unitLabel(id, unitNames[u])}</button>`).join('')}</div></fieldset>
+      ${result ? '' : calcBox(-1)}<p id="paperFeedback" role="status"></p><div class="lesson-controls">${result ? button('paperNext', '下一題 →', 'primary') : button('paperSubmit', '我寫好了', 'primary')}</div></div>`);
+    if (result) {
+      const why = q.unit.endsWith('2') ? '蓋滿裡面' : id === 'inverse' ? '找一條邊的長度' : '量一圈的長度';
+      showStatus($('paperFeedback'), `${result.numCorrect ? '數字對了！' : '數字要寫 ' + q.answer + '。'}${result.unitCorrect ? '單位對了！' : '單位要寫' + unitNames[q.unit] + '，因為是' + why + '。'}正確答案是 ${q.answer} ${unitNames[q.unit]}。`, result.numCorrect && result.unitCorrect);
+      $('paperNext').onclick = () => { if (!review) index = (index + 1) % 3; cycle++; paper = null; advanceLesson(); };
+      return;
+    }
+    bindCalc();
+    $('paperNum').oninput = e => { paper.value = e.target.value; };
+    const units = document.querySelectorAll('[data-paper-unit]');
+    units.forEach(b => b.onclick = () => { paper.unit = b.dataset.paperUnit; units.forEach(x => x.setAttribute('aria-pressed', x === b)); saveDraft(); });
+    $('paperSubmit').onclick = () => {
+      if (paper.result) return;
+      const raw = halfNum(paper.value);
+      if (!raw || formatMsg(raw) || !q.units.includes(paper.unit)) return showStatus($('paperFeedback'), formatMsg(raw) || '請填數字、選單位。');
+      const answerNum = Number(raw), answerUnit = paper.unit;
+      paper.result = { numCorrect: answerNum === q.answer, unitCorrect: answerUnit === q.unit };
+      run.results.push({ review, ...paper.result });
+      if (review) run.reviews++; else run.challenges++;
+      log('獨立作答', { ...(paper.aidUsed ? { aidUsed: true } : {}), prompt: q.prompt, answerNum, answerUnit, ...paper.result, review,
+        secs: Math.round((Date.now() - paper.start) / 1000), ...(!review && id === 'mixAP' ? { mixOrder: paper.problem.order, mixIndex: paper.problem.seq } : {}) });
+      render(); $('paperNext').focus();
+    };
+  }
+  function lessonSummary() {
+    const row = (review, title) => {
+      const list = run.results.filter(r => r.review === review);
+      return `<p data-read>${title} ${list.length} 題，數字答對 ${list.filter(r => r.numCorrect).length} 題，單位答對 ${list.filter(r => r.unitCorrect).length} 題。</p>`;
+    };
+    shell('這次的題目都做完了！', `<div id="lessonSummary"><p data-read>共完成 ${doneHere()} 題，其中一般題 ${run.normal} 題。</p>
+      ${row(false, '自己挑戰題')}${row(true, '另外複習')}<div class="lesson-controls"><a href="${mapUrl()}">回學習地圖</a>${button('againLesson', '再做一次', 'primary')}</div></div>`);
+    $('againLesson').onclick = () => { run = freshRun(); carry = null; advanceLesson(); };
+  }
+
   const hintTotal = () => hintLevel.reduce((x, y) => x + y, 0);
 
   // ---------- 小工具 ----------
@@ -37,15 +129,22 @@
   const dims = () => { if (P()) { const q = pProblem || {}; return Array.isArray(q.dims) ? q.dims : 'l' in q ? [q.l, q.w, q.h] : 's' in q ? [q.s, q.s, q.s] : [0, 0, 0]; } const p = probeDims || L().problems[index]; return [p.a, p.b, p.offset]; };
   const grid = () => type === 'rectangle' || type === 'square';
   const area = () => dims()[0] * dims()[1] / (type === 'triangle' ? 2 : 1);
-  const pages = () => P() ? P().steps.map((_, i) => [i]) : F.pages(settings);
+  // 第 40 版：精簡流程在規劃頁判斷，自訂流程若省略第 0 步則補回判斷頁。
+  const firstJudge = () => ACT.util.judgment(type, settings);
+  const pages = () => {
+    if (P()) return P().steps.map((_, i) => [i]);
+    const groups = F.pages(settings);
+    if (firstJudge() && settings.flow === 'custom' && !settings.keep.includes(0)) groups.unshift([0]);
+    return groups;
+  };
   const current = () => pages()[page];
-  const has = n => P() ? n < P().steps.length : F.hasActivity(settings, n);
+  const has = n => P() ? n < P().steps.length : pages().flat().includes(n);
   // 第 25 版修正：老師自訂的步驟名稱拿掉 < > & 引號，不會弄壞學生頁
   const titles = () => { const names = Object.fromEntries(Object.entries(settings.stepNames || {}).map(([k, v]) => [k, String(v).replace(/[<>&"'`]/g, '').trim()]).filter(([, v]) => v)); if (P()) return P().steps.map((x, i) => names[i] || x.title); const t = C.titles(type).slice(); if (!has(1)) t[5] = '算一算'; if (method === 'row' && grid()) t[1] = '一排一排加'; return t.map((x, i) => names[i] || x); };
   // 「這次做幾題」只算這次進入活動後做完的題目（以前的紀錄仍保留在「我的進步」）
   let doneBase = 0;
   const doneAll = () => records.filter(r => r.event === '整題完成' && (r.actId || r.shapeKey) === type).length;
-  const doneHere = () => doneAll() - doneBase;
+  const doneHere = () => scheduled() ? run.normal + run.challenges : doneAll() - doneBase;
   // 第 35 版：全形數字、全形小數點、全形空白也接受（和 act-core.js 的 num 一樣）
   const halfNum = v => String(v ?? '').trim().replace(/[０-９．]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0));
   const number = id => { const v = halfNum(answers[id]); return /^\d+(\.\d+)?$/.test(v) ? Number(v) : null; };
@@ -69,10 +168,11 @@
 
   // 第 26 版：班級設定，再套上這位學生的個別設定（老師在「教師觀察」調整、存在網站資料庫）
   function ownSettings() { return { ...F.settings(L()), ...(window.areaResearch?.overrides?.(type) || {}), ...(window.areaResearch?.phasePatch?.(type) || {}) }; }   // 第 26 版第四階段：研究階段（B、BC 關閉 AI；BC 由小老師小方取代小幫手；示範階段用老師示範模式）
-  const SITE_VERSION = 'v39';
+  const SITE_VERSION = 'v40';
   function log(event, extra = {}) {
-    const st = extra.activity && phase !== 'plan' ? (titles()[extra.activity - 1] || '') : '';
-    const r = { time: new Date().toISOString(), siteVersion: SITE_VERSION, shape: nameOf(), shapeKey: type, actId: type, stepTitle: st, cycle, activity: extra.activity ?? null, event, support: settings.support, response, method, flow: settings.flow, difficulty: settings.difficulty, mode: mode(), studyPhase, ...(window.areaTutor?.stage?.() ? { tutorStage: window.areaTutor.stage() } : {}), ...extra };
+    const st = extra.activity && phase !== 'plan' && !separate() ? (titles()[extra.activity - 1] || '') : '';
+    const actId = paper?.id || type;
+    const r = { time: new Date().toISOString(), siteVersion: SITE_VERSION, shape: nameOf(actId), shapeKey: actId, actId, stepTitle: st, cycle, activity: extra.activity ?? null, event, support: settings.support, response, method, flow: settings.flow, difficulty: settings.difficulty, mode: mode(), studyPhase, ...(window.areaTutor?.stage?.() ? { tutorStage: window.areaTutor.stage() } : {}), ...extra };
     window.areaResearch?.record(r);   // 第 22 版：現場試用時加上代號並上傳到試算表
     records.push(r);
     saveRecords(); saveDraft();
@@ -83,7 +183,7 @@
     if (!orders[id] || orders[id].length !== items.length || !orders[id].every(v => items.some(x => x[0] === v))) orders[id] = fixed ? items.map(x => x[0]) : F.shuffle(items.map(x => x[0]));
     const on = v => multi ? String(answers[id] ?? '').split(',').includes(v) : answers[id] === v;
     return `<fieldset class="choice${multi ? ' multi' : ''}" data-choice-group="${id}"${multi ? ' data-multi' : ''}><legend data-read data-say>${title}</legend><div class="options">${orders[id].map(v =>
-      `<button type="button" data-choice="${id}" data-value="${v}" aria-pressed="${on(v)}">${items.find(x => x[0] === v)[1]}</button>`).join('')}</div></fieldset>`;
+      `<button type="button" data-choice="${id}" data-value="${v}" aria-pressed="${on(v)}">${ACT.util.unitLabel(type, items.find(x => x[0] === v)[1])}</button>`).join('')}</div></fieldset>`;
   }
 
   // ---------- 畫面骨架 ----------
@@ -91,9 +191,9 @@
     stopRead();
     const total = type && phase === 'solve' ? pages().length : 0;
     const meter = total > 1 ? `<div class="step-meter" aria-label="解題步驟 ${page + 1}／${total}"><span class="meter-label">解題步驟</span>${pages().map((_, i) => `<span class="dot ${i < page ? 'done' : i === page ? 'now' : ''}">${i + 1}</span>`).join('')}</div>` : '';
-    const steps = type ? `<nav class="progress" aria-label="學習階段"><span class="stage-label">學習階段</span><span class="${phase === 'plan' ? 'active' : ''}">① 看題、選方法</span><span class="${phase === 'solve' ? 'active' : ''}">② 動手算</span><span class="${phase === 'reflect' ? 'active' : ''}">③ 檢查、回顧</span></nav>${meter}` : '';
+    const steps = type && !separate() ? `<nav class="progress" aria-label="學習階段"><span class="stage-label">學習階段</span><span class="${phase === 'plan' ? 'active' : ''}">① 看題、選方法</span><span class="${phase === 'solve' ? 'active' : ''}">② 動手算</span><span class="${phase === 'reflect' ? 'active' : ''}">③ 檢查、回顧</span></nav>${meter}` : '';
     const banner = type ? { together: '一起做：老師和你一起想、一起做。', demo: '老師示範：先看老師怎麼做，聽老師說出想法。', probe: '小測驗：這次沒有提示，自己試試看就好。' }[mode()] : '';
-    $('app').innerHTML = `<section class="surface"><div class="head"><p class="eyebrow">${type ? `<a class="map-link" href="${mapUrl()}">🗺️ 學習地圖</a>　${(ACT && ACT.info(type) || {}).no || ''} ${nameOf()} · 第 ${cycle} 題${settings.lessonGoal ? `<span class="lesson-goal">　這次：第 ${Math.min(doneHere() + 1, settings.lessonGoal)}／${settings.lessonGoal} 題</span>` : ''}` : esc(ACT ? ACT.pkg.title : '四種圖形面積')}</p><h1 tabindex="-1" data-read>${title}</h1></div>${steps}${banner ? `<p class="mode-banner mode-${mode()}" data-read data-say>${banner}</p>` : ''}<div class="body">${body}</div></section>`;
+    $('app').innerHTML = `<section class="surface"><div class="head"><p class="eyebrow">${type ? `<a class="map-link" href="${mapUrl()}">🗺️ 學習地圖</a>　${(ACT && ACT.info(type) || {}).no || ''} ${nameOf()}${separate() || scheduled() ? '' : ' · 第 ' + cycle + ' 題'}${settings.lessonGoal && !separate() ? `<span class="lesson-goal">　這次：第 ${Math.min(doneHere() + 1, settings.lessonGoal)}／${settings.lessonGoal} 題</span>` : ''}` : esc(ACT ? ACT.pkg.title : '四種圖形面積')}</p><h1 tabindex="-1" data-read>${title}</h1></div>${steps}${banner ? `<p class="mode-banner mode-${mode()}" data-read data-say>${banner}</p>` : ''}<div class="body">${body}</div></section>`;
     addSayButtons($('app'));
     if (phase === 'solve') setTimeout(() => maybeTour(), 0);
     setTimeout(updateGlow, 0);
@@ -107,20 +207,33 @@
   }
 
   let shownAt = Date.now(), firstAction = null, deadClicks = 0;
+  // 第 40 版：依學生已完成的新題接續同一種平衡順序，重試保留原題。
+  function makeActivityProblem() {
+    const opts = { done: doneAll() };
+    if (type === 'mixAP') {
+      const last = records.filter(r => r.actId === type && (r.event === '整題完成' || (r.event === '獨立作答' && !r.review))).at(-1);
+      opts.order = last?.mixOrder || F.shuffle(['area', 'area', 'per', 'per']);
+      opts.done = last ? last.mixIndex + 1 : 0;
+    }
+    return P().makeProblem(level(), index, Math.random, opts);
+  }
+  const judgedWrong = new Set();
   function startQuestion() {
+    calc = {}; phase = 'plan'; paper = null;
+    judgedWrong.clear();
     answers = carry ? { method: carry.method } : {};
     startedAt = 0;   // 還沒按「開始」：離開或重新整理不記「中途離開」，也不用掉題號
     checked = new Set(); orders = {}; frame = 0; tiles = []; revealed = {}; lineOk = false; dragFrom = null; aiMsg = {}; videoOpen = new Set(); stuckOpen = null; stuckNote = {};
     hintLevel = [0, 0, 0, 0, 0, 0, 0]; tried2 = new Set(); nudged = new Set(); hintPending = false; errors = 0; hintsUsed = 0; page = 0; entered = new Set(); returnTo = null;
     shownAt = Date.now(); firstAction = null; deadClicks = 0;   // 第 30 版：第一次操作前停幾秒、按到沒作用的地方幾次
     settings = ownSettings(); applyReading();
-    if (P()) { pState = {}; if (!keepProblem || !pProblem) pProblem = P().makeProblem(level(), index, Math.random, { done: doneAll() }); keepProblem = false; }
+    if (P()) { pState = {}; if (!keepProblem || !pProblem) pProblem = makeActivityProblem(); keepProblem = false; }
     probeDims = !P() && mode() === 'probe' ? F.randomProblem(type, settings.difficulty === 'custom' ? 'standard' : settings.difficulty) : null;
     if (carry && carry.method && !methodOptions().some(o => o[0] === carry.method)) delete answers.method;
     orders.lines = F.shuffle(['A', 'B', 'C']);
     fixWorked();
     window.areaBuddy?.newQuestion(); window.areaTutor?.newQuestion();
-    phase = 'plan'; render();
+    render();
   }
 
   // 第 28 版：折線圖活動做到一半重新整理，接著做（題目、作答、做到第幾步存在這個分頁；換學生時清掉）
@@ -128,7 +241,30 @@
   let resumed = false;
   addEventListener('pagehide', () => saveDraft());   // 打字還沒按檢查就重新整理，也存起來
   const draftable = () => !!(P() && (['line', 'factor', 'time', 'frac', 'int', 'money'].includes(ACT?.pkgOf(type)?.id) || P().draft) && mode() !== 'probe' && mode() !== 'demo');
+  // 第 40 版：續做只還原本頁重新整理前的狀態，不儲存反思文字、姓名或圖形 HTML。
+  const RUN_KEY = 'area-run-v40';
+  const runKey = () => JSON.stringify([type, tourWho(), window.areaResearch?.phase(), settings]);
+  function saveRun() {
+    const { myReflection, ...fields } = answers;
+    const draftPaper = paper && { ...paper, value: formatMsg(paper.value) ? '' : paper.value };
+    const d = { key: runKey(), run, calc, phase, paper: draftPaper, stageIndex, index, cycle, page, pProblem, pState, answers: fields, checked: [...checked],
+      orders, frame, tiles, revealed, lineOk, hintLevel, hintsUsed, errors, goal, method, carry, retryQ, fadeFull, startedAt,
+      entered: [...entered], tried2: [...tried2], nudged: [...nudged], worked: workedSet && [...workedSet], firstAction, deadClicks, shownAt };
+    try { sessionStorage.setItem(RUN_KEY, JSON.stringify(d)); } catch { /* 第 40 版：暫存空間不足時只留本頁。 */ }
+  }
+  function loadRun() {
+    if (!extended() || performance.getEntriesByType('navigation')[0]?.type !== 'reload') return false;
+    let d;
+    try { d = JSON.parse(sessionStorage.getItem(RUN_KEY)); } catch { return false; }
+    if (!d || d.key !== runKey()) return false;
+    ({ run, phase, paper, stageIndex, index, cycle, page, pProblem, pState, orders, frame, tiles, revealed, lineOk, hintLevel,
+      hintsUsed, errors, goal, method, carry, retryQ, fadeFull, startedAt, firstAction, deadClicks, shownAt } = d);
+    calc = d.calc || {}; answers = d.answers; checked = new Set(d.checked); entered = new Set(d.entered);
+    tried2 = new Set(d.tried2); nudged = new Set(d.nudged); workedSet = d.worked && new Set(d.worked);
+    return true;
+  }
   function saveDraft() {
+    if (extended()) return saveRun();
     if (!draftable()) return;
     try { if (phase === 'solve') sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ type, index, cycle, problem: pProblem, state: pState, answers, checked: [...checked], page, hintLevel, goal, method, errors, hintsUsed, tried2: [...tried2], nudged: [...nudged], startedAt })); else sessionStorage.removeItem(DRAFT_KEY); } catch { /* 無法暫存就算了 */ }
   }
@@ -145,13 +281,49 @@
     return true;
   }
 
+  // 第 40 版：只在換步時讀題。先播示範時，等同頁最後一段播完才讀。
+  let readKey = '', pendingRead = '', autoVoice = null;
+  function cancelAutoRead() {
+    pendingRead = '';
+    if (autoVoice) { autoVoice = null; window.speechSynthesis?.cancel(); }
+  }
+  document.addEventListener('click', e => {
+    if (e.target.closest?.('button,[role="button"]')) cancelAutoRead();
+  }, true);
+  function readWhenReady() {
+    if (!pendingRead || document.querySelector('[data-auto-playing], [data-slot][data-auto], dialog[open]')) return;
+    const text = pendingRead; pendingRead = '';
+    if (!pickVoice()) return;
+    if (speechSynthesis.speaking) speechSynthesis.cancel();
+    const u = window.speech.utter(text, settings.rate === 'slow' ? 0.7 : 0.9);
+    autoVoice = u;
+    u.onend = u.onerror = () => { if (autoVoice === u) autoVoice = null; };
+    speechSynthesis.speak(u);
+  }
+  function readOnEntry() {
+    const active = phase === 'solve' || (phase === 'paper' && !paper.result) || (phase === 'reflect' && !!$('check'));
+    const key = active && settings.autoRead && guided() ? [type, cycle, phase, page].join('/') : '';
+    if (key === readKey) return;
+    readKey = key; cancelAutoRead();
+    if (!key || !pickVoice()) return;
+    const root = $('paper') || document.querySelector('.activity .answer');
+    if (!root) return;
+    const prompt = clean(root.querySelector('.lesson-prompt')) || problem().prompt;
+    const question = paper ? '' : clean(root.querySelector('legend') || root.querySelector('.field span, p[data-read]:not(.cue,.subtle,.think-aloud)'));
+    pendingRead = [prompt, question].filter((t, i) => t && (!i || !prompt?.includes(t))).join(' ');
+    readWhenReady();
+  }
+
   function render() {
     saveDraft();
     if (!type) mapView();
+    else if (phase === 'paper') paperView();
+    else if (phase === 'summary') lessonSummary();
     else if (phase === 'plan' && needPractice()) practiceView();
     else if (phase === 'reflect') reflect(); else if (phase === 'plan') plan(); else solve();
     window.areaBuddy?.update(); window.areaTutor?.update();
     window.areaResearch?.page();
+    readOnEntry();
   }
 
   // ---------- 第 30 版：第一次的操作練習（不碰數學，只練點選、檢查、我卡住了、下一步；每位學生一次） ----------
@@ -189,7 +361,7 @@
   const goalSet = () => C.goals[settings.goalKind === 'firstTry' ? 'firstTry' : 'hints'];
   // 第 23 版：目標和把握不用每題都問（老師反映學生做久了會亂選）。從紀錄找這個活動上一次的目標，換學生時跟著清掉
   const goalRecords = () => records.filter(r => r.event === '整題定標' && (r.actId || r.shapeKey) === type && r.mode !== 'probe');
-  const lastGoal = () => { const r = goalRecords().reverse().find(x => x.goal && x.goal !== 'any'); return r ? r.goal : ''; };
+  const lastGoal = () => { const r = goalRecords().reverse().find(x => x.goal && x.goal !== 'any' && goalSet().items.some(i => i[0] === x.goal)); return r ? r.goal : ''; };   // 老師換了目標種類，舊目標不能沿用，要重新問
   function askGoal() {
     if (settings.srlAsk === 'always') return true;
     if (settings.srlAsk === 'off') return false;
@@ -202,11 +374,18 @@
     const c = C.contexts[problem().context || 'none'];
     return c && c[0] ? `<p class="context-card" data-read data-say><span aria-hidden="true">${c[0]}</span> 這是${c[1]}的形狀。</p>` : '';
   }
+  const targetChoices = () => firstJudge()?.html(choice) || choice('target', '這題要找什麼？', C.options(type, 'target'));
+  // 第 40 版：三步流程也包含規劃頁的判斷和回顧頁的單位。研究 BC 先由小老師提問。
+  function shouldPlayDemo(s) {
+    return guided() && settings.demoFirst && settings.video !== 'off' && window.areaResearch?.phase() !== 'BC'
+      && !checked.has(s) && !document.querySelector('#researchWho[open]')
+      && !records.some(r => r.actId === type && r.activity === s + 1 && r.event === '看示範影片');
+  }
   function plan() {
     const inPlan = !P() && F.targetInPlan(settings);
     const tip = carry && carry.cause ? C.causeTip[carry.cause] : '';
     if (!workedSet && fadeOn() && !checked.size) fixWorked();
-    if (inPlan && isWorked(0)) answers.target = 'inside';
+    if (inPlan && isWorked(0)) demoShape(0);
     const fadeNote = workedSet ? `<p class="notice fade-note" data-read data-say>${carry && carry.fadeMsg ? esc(carry.fadeMsg) + ' ' : ''}${fadePlanText()}</p>${!fadeFull && fadeLevel() > 0 ? button('fullExample', '📖 這題我想先看完整的例題') : ''}` : '';
     const prev = (carry ? `<div class="notice carry" data-read data-say>${carry.badges && carry.badges.length ? `上一題得到：${carry.badges.map(b => C.badges[b][0] + ' ' + C.badges[b][1]).join('、')}。` : ''}上一題，你說「${esc(carry.reason)}」有幫助。${tip ? ' ' + tip : ''}</div>` : '') + fadeNote;
     const probe = mode() === 'probe', ask = !probe && askGoal(), keepGoal = !probe && !ask && lastGoal();
@@ -214,7 +393,8 @@
     shell('看題、選方法', `${prev}${contextCard()}
       <p class="lesson-prompt" data-read data-say>${esc(problem().prompt)}</p>
       <div class="figure">${P() ? P().planFigure(ctx()) : window.sevenDiagram(type, dims(), {})}</div>
-      ${inPlan ? choice('target', '這題要找什麼？', C.options(type, 'target')) : ''}
+      ${inPlan ? targetChoices() : ''}
+      ${inPlan && !isWorked(0) && shouldPlayDemo(0) ? '<div class="video-slot" id="videoSlot0" data-slot="0" data-auto></div>' : ''}
       ${settings.handsOn ? `<button type="button" id="handsOn" class="toggle" aria-pressed="${!!answers.handsOn}">${answers.handsOn ? '✓ ' : ''}✋ 我先用方格紙或剪紙做過了</button>` : ''}
       <div class="srl-card"><p class="srl-title" data-read data-say>開始前，先想一想</p>
       ${ask ? choice('goal', goalSet().title, goalSet().items, true) : keepGoal ? `<p class="subtle keep-goal" data-read data-say>目標和上一題一樣：${esc((goalSet().items.find(x => x[0] === keepGoal) || ['', '不限'])[1])}</p>` : ''}
@@ -225,10 +405,12 @@
       <p id="planFeedback" class="feedback" role="status"></p>
       <div class="lesson-controls">${button('start', '開始 →', 'primary')}</div>`);
     bindChoices(() => {});
-    if ($('fullExample')) $('fullExample').onclick = () => { fadeFull = true; fixWorked(); if (inPlan) answers.target = 'inside'; log('想先看完整例題', {}); rerenderKeep(); };
-    if (inPlan && isWorked(0)) document.querySelectorAll('[data-choice="target"]').forEach(e => { e.disabled = true; });
+    if (inPlan) playNextDemo();
+    if ($('fullExample')) $('fullExample').onclick = () => { fadeFull = true; fixWorked(); if (inPlan) demoShape(0); log('想先看完整例題', {}); rerenderKeep(); };
+    if (inPlan && isWorked(0)) document.querySelectorAll('[data-choice="target"],[data-choice="unitFirst"]').forEach(e => { e.disabled = true; });
     if ($('handsOn')) $('handsOn').onclick = () => { answers.handsOn = !answers.handsOn; log('先用實物操作', { on: answers.handsOn }); rerenderKeep(); };
     $('start').onclick = () => {
+      if (inPlan && firstJudge()) { const r = issueRaw(0); if (r) return showStatus($('planFeedback'), r.msg); }
       if (inPlan && !answers.target) return showStatus($('planFeedback'), '請先選：這題要找什麼？');
       if (probe || (!ask && !answers.goal)) answers.goal = 'any';
       const miss = [!answers.goal && '目標', ask && settings.confidence && !answers.confidence && '有多少把握', !answers.method && '先怎麼做'].filter(Boolean);
@@ -262,7 +444,7 @@
 
   function pulseFor(s) {
     if (hintLevel[s] < 2 || checked.has(s)) return '';
-    return ['inside', 'piece', 'base', 'height', 'both', '', ''][s];
+    return ['inside', 'piece', 'base', 'height', 'both', grid() ? 'both' : '', 'inside'][s];
   }
 
   function figure(s) {
@@ -288,20 +470,98 @@
         <p class="figure-note" data-read data-say>${s === 1 ? (method === 'row' ? `點一排，排尾的數字會加上 ${a}。` : '點一格，格子裡會出現數字。') : '一小格是 1 平方公分。'}</p>`;
     }
     const L = labelState(s);
-    const opts = { frame: s === 1 ? frame : 0, showBase: L.showBase, showHeight: L.showHeight, pulse: pulseFor(s), replay, dragFrom: s === 1 ? dragFrom : null, gridLines: settings.grid };
+    const opts = { frame: s === 1 ? frame : 0, showBase: L.showBase, showHeight: L.showHeight, pulse: pulseFor(s), replay, dragFrom: s === 1 ? dragFrom : null, gridLines: settings.grid || (grid() && ((s === 4 || s === 5) && level >= 3 || s === 6 && level >= 2)) };
     if (s === 1 && level >= 2 && frame !== 1) opts.pulse = '';
     if (s === 4 && edgeFocus) opts.pulse = edgeFocus;   // 列算式：點哪個方格，圖上就亮哪條邊
     if (!grid() && s === 2 && !revealed.base && settings.labels !== 'always') opts.baseClickable = true;
     if (!grid() && s === 3 && !lineOk) { opts.lines = lineMap(); opts.selected = answers.height || ''; opts.showHeight = settings.labels === 'always' && false; }
-    return window.sevenDiagram(type, dims(), opts);
+    return window.sevenDiagram(type, dims(), opts) + (s === 6 && level >= 2 ? '<p class="figure-note" data-read>蓋滿裡面 → 平方公分</p>' : '');
   }
   function lineMap() { const kinds = ['height', 'side', 'dash']; const m = {}; orders.lines.forEach((l, i) => { m[l] = kinds[i]; }); return Object.fromEntries(Object.entries(m).sort()); }
+
+  // 第 40 版：每一步各自保留進度。只用題幹已知量或學生已填的數字產生連加項。
+  let calc = {};
+  function calcPlan(s) {
+    const id = paper?.id || type, p = paper?.problem || pProblem;
+    const rows = (a, b) => ({ terms: Array(b).fill(a), row: a <= 9 ? a : b });
+    if (id === 'rectangle' || id === 'square') {
+      if (!paper && s !== 4 && s !== 5) return;
+      return paper ? rows(p.a, p.b) : rows(...dims());
+    }
+    if (id === 'inverse' && (paper || s > 0)) {
+      return { target: p.area, row: p.square ? null : p.a, square: p.square };
+    }
+    if (id === 'composite' && (paper || (s >= 1 && s <= 3))) {
+      const { W, H, cw, ch } = p;
+      if (paper) return { terms: [...Array(ch).fill(W - cw), ...Array(H - ch).fill(W)], row: W - cw, other: W, note: '從上往下，一排一排加。' };
+      if (s === 3) return { terms: [number('a0'), number('a1')], row: number('l0'), other: number('l1'), next: '加第二塊' };
+      const a = number('l' + (s - 1)), b = number('w' + (s - 1));
+      if (![a,b].every(n => Number.isInteger(n) && n > 0 && n <= Math.max(W,H))) return { note: '先填這一塊的長和寬。' };
+      return rows(a,b);
+    }
+    if (id === 'squareMeter' && (paper || s === 3)) return rows(...p.calc);
+    if (id === 'tile' && paper) return rows(...p.size);
+    if ((id === 'perimeter' && (paper || s === 2)) || (id === 'mixAP' && (paper || s === 1))) {
+      const [a,b] = p.size;
+      return p.kind === 'area' ? rows(a,b) : { terms: [a,b,a,b], row: 2, next: '再加一條邊', note: '沿著四條邊加一圈。' };
+    }
+  }
+  function calcBox(s) {
+    if (!['add','times'].includes(settings.calcAid) || !guided() || !calcPlan(s)) return '';
+    return `<div class="calc-box" data-calc="${s}"><button class="calc-toggle" aria-expanded="false" aria-controls="calcBody${s}">🧮 算一算小幫手</button><div id="calcBody${s}" class="calc-body" hidden></div></div>`;
+  }
+  function calcContent(plan, state) {
+    const { row, other, terms, square, target, next, note } = plan;
+    const info = target ? `要排到 ${target} 格。` : note || '';
+    const intro = info ? `<p>${info}</p>` : '';
+    if (!terms && !target) return intro;
+    if (settings.calcAid === 'times') {
+      const range = Array.from({ length: 9 }, (_, i) => i + 1);
+      const selected = state.row || row;
+      const options = square ? range : other && row !== other ? [row, other] : [];
+      const picks = options.map(n => `<button data-row="${n}" aria-pressed="${selected === n}">${n} 的那一列</button>`).join('');
+      return intro + picks + `<div class="times-wrap"><table class="times-table"><caption>九九乘法表</caption><thead><tr><th>×</th>${range.map(n => `<th scope="col">${n}</th>`).join('')}</tr></thead>
+        <tbody>${range.map(n => `<tr class="${selected === n ? 'related' : ''}"><th scope="row">${n}</th>${range.map(m => `<td>${n*m}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+    }
+    const n = state.n, list = square ? Array(n).fill(n) : target ? Array(n).fill(row) : terms.slice(0,n);
+    const sum = list.reduce((a,b) => a+b,0), done = target ? sum >= target : n >= terms.length;
+    const slots = next === '再加一條邊' ? `<div class="calc-sides">${terms.map((_,i) => `<span>${list[i] ?? '？'}</span>`).join('')}</div>` : '';
+    return intro + slots + `<p class="calc-sum" role="status">${list.join(' + ')}${n > 1 ? ' = ' + sum : ''}</p>
+      <button data-add ${done ? 'disabled' : ''}>${square ? '邊長加 1' : next || '再加一排'}</button>
+      <button data-reset ${n === 1 ? 'disabled' : ''}>重新算</button>`;
+  }
+  function bindCalc() {
+    document.querySelectorAll('[data-calc]').forEach(box => {
+      const s = Number(box.dataset.calc), toggle = box.querySelector('.calc-toggle'), panel = box.querySelector('.calc-body');
+      const state = calc[s] ||= { n: 1, open: false };
+      const draw = () => {
+        panel.hidden = !state.open; toggle.setAttribute('aria-expanded', String(state.open));
+        if (state.open) panel.innerHTML = calcContent(calcPlan(s), state);
+      };
+      draw();
+      box.onclick = e => {
+        const b = e.target.closest('button'); if (!b) return;
+        let action;
+        if (b === toggle) { state.open = !state.open; action = state.open ? '打開' : '收起'; }
+        else if (b.hasAttribute('data-add')) { state.n++; action = '加一次'; }
+        else if (b.hasAttribute('data-reset')) { state.n = 1; action = '重新算'; }
+        else { state.row = Number(b.dataset.row); action = '選一列'; }
+        if (paper) paper.aidUsed = true;
+        log('計算輔助', { ...(paper ? { review: paper.review } : { activity: s + 1 }), aid: settings.calcAid, action });
+        draw();
+        if (b !== toggle) (panel.querySelector(b.dataset.row ? `[data-row="${state.row}"]` : '[data-add]:enabled') || panel.querySelector('[data-reset]'))?.focus({ preventScroll: true });
+      };
+      if (type === 'composite' && !paper && s < 3) {
+        for (const k of ['l','w']) $(k + (s - 1))?.addEventListener('input', () => { state.n = 1; draw(); });
+      }
+    });
+  }
 
   function task(s) {
     let content = P() ? P().steps[s].answer(ctx()) : '';
     const D = dims();
     if (!P()) {
-    if (s === 0) content = `<p class="lesson-prompt" data-read data-say>${esc(L().problems[index].prompt)}</p>${choice('target', '這題要找什麼？', C.options(type, 'target'))}`;
+    if (s === 0) content = `<p class="lesson-prompt" data-read data-say>${esc(L().problems[index].prompt)}</p>${targetChoices()}`;
     if (s === 1) {
       if (grid()) {
         const skip = settings.support === 'faded' || method === 'self';
@@ -347,15 +607,19 @@
     const hintBtn = passed || probe ? '' : level < 3 ? button('hint' + s, level === 0 ? '💡 給我提示' : '💡 再給我一個提示', 'hint-btn') : button('hint' + s, '已經看完 3 個提示', 'hint-btn', 'disabled');
     const aiBtn = !probe && !passed && settings.ai && level >= 2 ? button('aiHint' + s, '🤖 問 AI', 'hint-btn') : '';
     const canVideo = !probe && !passed && settings.video !== 'off';
+    const firstVideo = canVideo && shouldPlayDemo(s);
+    if (firstVideo) videoOpen.add(s);
     const videoBtn = canVideo && !videoOpen.has(s) && (settings.video === 'always' || mode() === 'demo' || level >= 3) ? button('video' + s, '🎬 看示範影片', 'hint-btn video-btn', `data-video="${s}"`) : '';
-    const videoSlot = videoOpen.has(s) && !passed ? `<div class="video-slot" id="videoSlot${s}" data-slot="${s}"></div>` : '';
+    const videoSlot = videoOpen.has(s) && !passed ? `<div class="video-slot" id="videoSlot${s}" data-slot="${s}" ${firstVideo ? 'data-auto' : ''}></div>` : '';
     // 第 20 版：這一步的「問問自己」與「我卡住了」
     const askText = stepAskText(s);
     const stepAsk = askText && settings.selfAsk && !passed && mode() !== 'demo' && !probe ? `<p class="step-ask" data-read data-say>問問自己：${esc(askText)}</p>` : '';
     const stuckBtn = passed || probe || mode() === 'demo' ? '' : button('stuck' + s, '😣 我卡住了', 'hint-btn stuck-btn', `data-stuck="${s}" aria-expanded="${stuckOpen === s}" aria-controls="stuckPanel${s}"`);
-    const stuckItems = [...C.stuckOptions, ...(settings.tour !== false ? [['tour', '👀 再看一次怎麼用']] : [])].filter(([k]) => (k !== 'hint' || level < 3) && (k !== 'video' || (canVideo && !videoOpen.has(s))));
+    const stuckItems = least() ? C.stuckOptions.filter(([k]) => k === 'teacher' || k === 'rest') : [...C.stuckOptions, ...(settings.tour !== false ? [['tour', '👀 再看一次怎麼用']] : [])].filter(([k]) => (k !== 'hint' || level < 3) && (k !== 'video' || (canVideo && !videoOpen.has(s))));
     const stuckPanel = stuckOpen === s && !passed ? `<div class="stuck-panel" id="stuckPanel${s}" role="group" aria-labelledby="stuckLead${s}"><p id="stuckLead${s}" data-read data-say>沒關係，卡住的時候，選一個幫自己的方法：</p><div class="options">${stuckItems.map(([k, t]) => `<button type="button" data-stuck-pick="${k}" data-step="${s}">${t}</button>`).join('')}</div>${stuckNote[s] ? `<p class="notice" role="status" data-read data-say>${esc(stuckNote[s])}</p>` : ''}</div>` : '';
-    const thinkText = P() ? P().steps[s].think : C.think[type][s], togetherText = P() ? P().steps[s].together : C.together(type)[s];
+    const first = s === 0 && firstJudge();
+    const thinkText = (first ? first.why : '') + (P() ? P().steps[s].think : C.think[type][s]);
+    const togetherText = (first ? first.hints[0] : '') + (P() ? P().steps[s].together : C.together(type)[s]);
     const coach = mode() === 'demo' && !passed ? `<div class="think-aloud"><p data-read data-say>${esc(thinkText)}</p>${button('demo' + s, '▶ 看老師做這一步', 'primary-soft', `data-demo="${s}"`)}</div>`
       : mode() === 'demo' && passed ? `<p class="think-aloud done" data-read data-say>這一步老師做好了。下一題換你試試看。</p>`
       : mode() === 'together' && !passed ? `<p class="think-aloud" data-read data-say>${esc(togetherText)}</p>` : '';
@@ -365,7 +629,7 @@
     return `<section class="activity" data-stage="${s}">${showH2 ? `<h2 data-read>${titles()[s]}</h2>` : ''}
       <div class="task-grid${showFig ? '' : ' no-figure'}">${showFig ? `<div class="figure" id="figure${s}">${figure(s)}</div>` : ''}
       <div class="answer">${isWorked(s) ? `<p class="worked-tag" data-read data-say>這一步是例題，已經做好了。看一看怎麼做的，再往下。</p>${(P() ? P().steps[s].think : C.think[type][s]) ? `<p class="think-aloud" data-read data-say>💭 ${esc(P() ? P().steps[s].think : C.think[type][s])}</p>` : ''}` : workedSet && !passed ? '<p class="your-turn" data-read data-say>換你做這一步！</p>' : ''}${coach}${auto ? `<p class="cue" data-read data-say>${esc(hintFor(s, 1))}</p>` : ''}${content}${stepAsk}
-      <p id="feedback${s}" class="feedback" role="status"></p>
+      ${passed ? '' : calcBox(s)}<p id="feedback${s}" class="feedback" role="status"></p>
       <div class="hint-actions">${hintBtn}${aiBtn}${videoBtn}${stuckBtn}</div>${stuckPanel}${panel}</div></div>${videoSlot}</section>`;
   }
   function stepAskText(s) {
@@ -376,8 +640,28 @@
     return (C.stepAsk[type] || [])[s] || '';
   }
   // 學生選了卡住時的下一步：提示、示範、請老師、休息
+  // 第 40 版：依這一步已用過的協助繼續。示範關閉時直接提供請老師和休息。
+  const least = () => guided() && settings.leastPrompt;
+  function nextSupport(s) {
+    log('我卡住了', { activity: s + 1 });
+    const level = hintLevel[s];
+    if (level < 3) {
+      log('卡住時選擇', { activity: s + 1, choice: '提示 ' + (level + 1), ladder: level + 1 });
+      stuckOpen = null; showHint(s, true, true); return;
+    }
+    const history = records.filter(r => r.cycle === cycle && r.actId === type && r.activity === s + 1);
+    const requested = history.findLastIndex(r => r.event === '卡住時選擇' && r.ladder === 4);
+    const demo = history.findLastIndex(r => r.event === '看完示範影片');
+    // 影片播不完（停止、收起、裝置不能播）時不能一直卡在示範，第二次開示範後就提供請老師。
+    const replayed = history.filter(r => r.event === '卡住時選擇' && r.ladder === 4).length >= 2;
+    const wrongAfter = requested >= 0 && demo > requested && history.slice(demo + 1).some(r => r.event === '步驟檢核' && !r.correct);
+    if (settings.video !== 'off' && !wrongAfter && !replayed) return stuckPick(s, 'video');
+    stuckOpen = s;
+    log('卡住時選擇', { activity: s + 1, choice: '請老師或休息', ladder: 5 });
+    rerenderKeep(); $('stuckPanel' + s)?.querySelector('button')?.focus();
+  }
   function stuckPick(s, k) {
-    log('卡住時選擇', { activity: s + 1, choice: k === 'tour' ? '再看一次怎麼用' : (C.stuckOptions.find(x => x[0] === k) || [])[1] || k });
+    log('卡住時選擇', { activity: s + 1, ...(least() ? { ladder: k === 'video' ? 4 : 5 } : {}), ...(k === 'teacher' ? { askTeacher: 1 } : {}), choice: k === 'tour' ? '再看一次怎麼用' : (C.stuckOptions.find(x => x[0] === k) || [])[1] || k });
     const back = () => $('stuck' + s)?.focus({ preventScroll: true });
     if (k === 'hint') { stuckOpen = null; showHint(s, true); const m = $('ackHint') || $('hintMessage' + s); if (m) { if (!m.matches('button')) m.setAttribute('tabindex', '-1'); m.focus({ preventScroll: true }); } return; }
     if (k === 'video') { stuckOpen = null; videoOpen.add(s); rerenderKeep(); mountVideo(s, true); const v = $('videoSlot' + s); v?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); (v?.querySelector('video, button') || $('stuck' + s))?.focus({ preventScroll: true }); return; }
@@ -389,6 +673,7 @@
 
   // 提示要跟著操作狀態變：格子點完了就不再說「不要漏掉」
   function hintFor(s, level) {
+    if (s === 0 && firstJudge()) return firstJudge().hints[level - 1] + hintText(s, level);
     if (s === 1 && grid() && !answers.useProduct && tiles.length === area()) return method === 'row' ? '每一排都加好了！把最後的數字填進方格。' : '格子都點完了！把最後一格的數字填進方格。';
     if (s === 1 && grid() && method === 'row') return C.rowHints[Math.max(0, level - 1)];
     return hintText(s, level);
@@ -444,10 +729,22 @@
         document.querySelectorAll(`[data-choice="${id}"]`).forEach(k => k.setAttribute('aria-pressed', String(k === e)));
       }
       change(id);
+      const first = firstJudge();
+      if (first && (id === first.key || id === 'unitFirst') && (mode() !== 'probe' || phase === 'plan')) {
+        const r = first.check(answers, id), box = phase === 'plan' ? $('planFeedback') : $('feedback0');
+        if (box) box.textContent = '';
+        judgedWrong.delete(id);
+        if (r) {
+          showStatus(box, r.msg);
+          const firstTry = !hintLevel[0] && !records.some(x => x.cycle === cycle && x.actId === type && x.event === '步驟檢核' && x.activity === 1);
+          log('步驟檢核', { activity: 1, correct: false, outcome: 'wrong', issue: r.code, obs: r.obs, hintLevel: hintLevel[0], firstTry, choice: answerText(0, r.code) });
+          errors++; judgedWrong.add(id);
+        }
+      }
     });
   }
 
-  const stageOf = { target: 0, count: 1, useProduct: 1, pieces: 1, relation: 1, first: 2, height: 3, second: 3, formula: 4, a: 4, b: 4, total: 5, verify: 5, unit: 6 };
+  const stageOf = { target: 0, unitFirst: 0, count: 1, useProduct: 1, pieces: 1, relation: 1, first: 2, height: 3, second: 3, formula: 4, a: 4, b: 4, total: 5, verify: 5, unit: 6 };
   function invalidateStep(s) {
     for (let n = s; n <= 6; n++) checked.delete(n);
     const box = $('feedback' + s); if (box) { box.innerHTML = ''; box.className = 'feedback'; }
@@ -484,6 +781,7 @@
       if (e.disabled) return;
       e.onclick = () => tileClick(Number(e.dataset.tile));
     });
+    bindCalc();
     if ($('useProduct')) $('useProduct').onclick = () => { answers.useProduct = !answers.useProduct; invalidate('useProduct'); log('切換用乘法', { activity: 2, on: answers.useProduct }); rerenderKeep(); };
     if ($('transform') && !$('transform').disabled) $('transform').onclick = () => advanceFrame(null);
     if ($('replay')) $('replay').onclick = () => { replay++; dragFrom = null; log('重看動畫', { activity: 2 }); rerenderFigure(1); };
@@ -500,7 +798,9 @@
       if ($('aiHint' + s)) $('aiHint' + s).onclick = () => { hintsUsed++; log('請求AI提示', { activity: s + 1, hintLevel: hintLevel[s] }); askAI('hint', s); };
     }
     document.querySelectorAll('[data-stuck]').forEach(e => e.onclick = () => {
-      const s = Number(e.dataset.stuck); stuckOpen = stuckOpen === s ? null : s;
+      const s = Number(e.dataset.stuck);
+      if (least()) return nextSupport(s);
+      stuckOpen = stuckOpen === s ? null : s;
       if (stuckOpen === s) log('我卡住了', { activity: s + 1 });
       rerenderKeep(); if (stuckOpen === s) $('stuckPanel' + s)?.querySelector('[data-stuck-pick]')?.focus();
     });
@@ -508,7 +808,8 @@
     document.querySelectorAll('[data-demo]').forEach(e => e.onclick = () => demoStep(Number(e.dataset.demo)));
     if (P() && phase === 'solve') for (const s of current()) P().steps[s].bind?.(ctx());
     document.querySelectorAll('[data-video]').forEach(e => e.onclick = () => { const s = Number(e.dataset.video); videoOpen.add(s); rerenderKeep(); mountVideo(s, true); $('videoSlot' + s)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); });
-    document.querySelectorAll('[data-slot]').forEach(e => { if (!e.firstChild) mountVideo(Number(e.dataset.slot), false); });
+    document.querySelectorAll('[data-slot]:not([data-auto])').forEach(e => { if (!e.firstChild) mountVideo(Number(e.dataset.slot), false); });
+    playNextDemo();
     if ($('ackHint')) $('ackHint').onclick = () => { const s = hintPending; hintPending = false; log('確認提示', { activity: s + 1 }); rerenderKeep(); };
     document.querySelectorAll('[data-return]').forEach(e => e.onclick = () => {
       const n = Number(e.dataset.return);
@@ -540,7 +841,7 @@
   // ---------- 第 21 版：例題逐步留空（反向退除） ----------
   // 第 1 題每一步都是做好的例題；之後把「最後幾步」換學生做。答得順就多換一步，卡住兩次以上就退回一步。
   const FADE_KEY = 'area-fading-v21';
-  const fadeOn = () => !!settings.fading && ['self', 'together'].includes(mode());
+  const fadeOn = () => !!settings.fading && !(ladder() && stageIndex < 2) && ['self', 'together'].includes(mode());
   // 3 步流程的「要找什麼」在規劃頁、單位在回顧頁，也照順序算進來
   const fadeSteps = () => P() ? pages().flat() : [...(F.targetInPlan(settings) ? [0] : []), ...pages().flat(), ...(F.unitInReflect(settings) ? [6] : [])];
   // 進度依「活動＋步驟組合」分開存：改了流程或開關換算步驟，就從例題重新開始
@@ -691,14 +992,32 @@
 
   // ---------- 示範影片：老師上傳的影片優先，沒有就播動畫示範 ----------
   const videoSrc = async id => window.areaVideoSrc ? window.areaVideoSrc(id) : '/api/videos/' + id;
-  function mountVideo(s, autoplay) {
+  // 第 40 版：同頁有兩步時依序播放，避免兩段語音重疊。
+  function playNextDemo() {
+    const slot = document.querySelector('[data-slot][data-auto]');
+    if (!slot) return;
+    slot.removeAttribute('data-auto'); slot.dataset.autoPlaying = '1';
+    mountVideo(Number(slot.dataset.slot), true, true);
+  }
+  function mountVideo(s, autoplay, auto = false) {
     const slot = $('videoSlot' + s); if (!slot) return;
     const close = `<button type="button" class="video-close" data-close-video="${s}">✕ 收起示範</button>`;
     const id = L().videos && L().videos[s];
+    const played = source => {
+      if (!slot.isConnected) return;
+      log('看示範影片', { activity: s + 1, source, ...(auto ? { auto: true } : {}) });
+      auto = false;
+    };
+    const ended = source => {
+      if (!slot.isConnected) return;
+      delete slot.dataset.autoPlaying;
+      log('看完示範影片', { activity: s + 1, source }); playNextDemo(); readWhenReady();
+    };
     const animate = note => {
+      if (!slot.isConnected) return;
       slot.innerHTML = `${note ? `<p class="subtle">${note}</p>` : ''}<div class="sd-host"></div>${close}`;
-      const player = window.stepDemo.mount(slot.querySelector('.sd-host'), { type, step: s, method, dims: dims(), rate: settings.rate, scenes: P() ? pluginScenes(s) : null, recap: hintFor(s, 3),
-        onEvent: ev => { if (ev === 'play') log('看示範影片', { activity: s + 1, source: '動畫示範' }); if (ev === 'end') log('看完示範影片', { activity: s + 1, source: '動畫示範' }); } });
+      const player = window.stepDemo.mount(slot.querySelector('.sd-host'), { type, step: s, method, settings, dims: dims(), rate: settings.rate, scenes: P() ? pluginScenes(s) : null, recap: hintFor(s, 3),
+        onEvent: ev => { if (ev === 'play') played('動畫示範'); if (ev === 'end') ended('動畫示範'); } });
       bindClose(); addSayButtons(slot);
       if (autoplay) player.play();
     };
@@ -707,10 +1026,17 @@
     slot.innerHTML = `<div class="teacher-video"><video controls playsinline preload="metadata"></video><p class="sd-end" hidden data-read>👉 換你做做看！</p></div>${close}`;
     const v = slot.querySelector('video'); bindClose();
     v.onerror = () => animate('老師的影片暫時不能播放，先看動畫示範。');
-    v.onplay = () => log('看示範影片', { activity: s + 1, source: '老師的影片' });
-    v.onended = () => { slot.querySelector('.sd-end').hidden = false; log('看完示範影片', { activity: s + 1, source: '老師的影片' }); };
+    v.onplay = () => { slot.querySelector('.video-blocked')?.remove(); slot.querySelector('.sd-end').hidden = true; played('老師的影片'); };
+    v.onended = () => { slot.querySelector('.sd-end').hidden = false; ended('老師的影片'); };
+    // 第 40 版：裝置擋下自動播放時，請學生自己按，不讓後面的示範和讀題一直等。
+    const blocked = e => {
+      if (!slot.isConnected || e?.name !== 'NotAllowedError') return;
+      auto = false; delete slot.dataset.autoPlaying;
+      v.insertAdjacentHTML('beforebegin', '<p class="subtle video-blocked" role="status">按 ▶ 看老師的示範。</p>');
+      playNextDemo(); readWhenReady();
+    };
     if (settings.rate === 'slow') v.playbackRate = 0.75;
-    videoSrc(id).then(src => { if (!src) return animate('老師的影片暫時不能播放，先看動畫示範。'); v.src = src; if (autoplay) v.play().catch(() => {}); }).catch(() => animate('老師的影片暫時不能播放，先看動畫示範。'));
+    videoSrc(id).then(src => { if (!slot.isConnected) return; if (!src) return animate('老師的影片暫時不能播放，先看動畫示範。'); v.src = src; if (autoplay) v.play().catch(blocked); }).catch(() => animate('老師的影片暫時不能播放，先看動畫示範。'));
   }
 
   // ---------- 老師示範：自動做完一步（不算答錯） ----------
@@ -725,7 +1051,7 @@
   }
   function demoShape(s) {
     const [a, b] = dims(), key = C.answerKey(type);
-    if (s === 0) answers.target = 'inside';
+    if (s === 0) { answers.target = 'inside'; firstJudge()?.solve(answers); }
     if (s === 1) {
       if (grid()) { if (!answers.useProduct) { tiles = Array.from({ length: area() }, (_, i) => i); answers.count = String(area()); } }
       else { frame = 2; answers.relation = key.relation; if (type === 'triangle') answers.pieces = '2'; }
@@ -757,6 +1083,7 @@
   function issueRaw(s) {
     if (P()) return P().steps[s].check(ctx());
     const D = dims(), [a, b] = D, fb = C.choiceFeedback, key = C.answerKey(type);
+    if (s === 0 && firstJudge()) return firstJudge().check(answers);
     if (s === 0) { if (!answers.target) return { code: 'target', msg: '請先選一個答案。' }; return answers.target === key.target ? null : { code: 'target', obs: answers.target === 'border' ? 'chosePerimeter' : 'wrongChoice', msg: fb.target[answers.target] }; }
     if (s === 1) {
       if (grid()) {
@@ -824,6 +1151,13 @@
 
   // 把學生的作答轉成看得懂的文字，寫進紀錄
   function answerText(s, code) {
+    const first = s === 0 && firstJudge();
+    if (first && (code === 'judge' || code === 'unitFirst')) {
+      const id = code === 'judge' ? first.key : code;
+      return chosenText(id) || (code === 'judge' ? first.items : first.units).find(x => x[0] === answers[id])?.[1] || '';
+    }
+    if (first && !code) return [answerText(0, 'judge'), answerText(0, 'unitFirst'), ...(P() ? P().steps[0].ids.filter(id => id !== 'judge' && id !== 'unitFirst').map(id => chosenText(id) || answers[id]) : [])].filter(Boolean).join('、');
+    if (first && P() && code) return chosenText(code) || String(answers[code] ?? '');
     if (P()) return (P().steps[s].ids || []).map(id => { const v = answers[id]; if (v === undefined || String(v).trim() === '') return ''; const b = document.querySelector(`[data-choice="${id}"][data-value="${v}"]`); return b ? clean(b) : String(v); }).filter(Boolean).join('、');
     const ids = { target: ['target'], count: ['count'], relation: ['relation'], base: [], first: ['first'], line: ['height'], second: ['second'], formula: ['formula'], ab: ['a', 'b'], total: ['total'], verify: ['verify'], unit: ['unit'] }[code] || (code && Object.hasOwn(answers, code) ? [code] : [KEYS[s]]);   // 第 35 版：格式錯誤記單一格（a、b）時存那一格填的字
     return ids.map(id => {
@@ -858,9 +1192,11 @@
       if (r && r.soft) { ok = false; log('提醒還差一步', { activity: s + 1, issue: r.code }); continue; }   // 算對了、只差比一比：不算答錯
       // 什麼都沒填就按「檢查」：提醒要填，但不算答錯、不自動給提示，也不算「試過」。第 26 版：不再記成一筆「步驟檢核」答錯
       if (r && (r.blank || blankStep(s, r))) { ok = false; log('提醒還沒作答', { activity: s + 1, issue: r.code, outcome: 'blank', obs: 'blank' }); continue; }
-      log('步驟檢核', { activity: s + 1, correct: !r, outcome: r ? 'wrong' : 'correct', issue: r ? r.code : 'none', obs: r ? r.obs || 'other' : '', hintLevel: hintLevel[s], firstTry: !records.some(x => x.cycle === cycle && x.event === '步驟檢核' && x.activity === s + 1 && x.actId === type) && !(hintLevel[s] > 0), choice: r ? answerText(s, r.code) : undefined });
+      // 第 40 版：已在點選時記過的錯誤，按檢查時只給提示，不重複計次。
+      const recorded = s === 0 && r && firstJudge() && judgedWrong.has(r.code === 'judge' ? firstJudge().key : r.code);
+      if (!recorded) log('步驟檢核', { activity: s + 1, correct: !r, outcome: r ? 'wrong' : 'correct', issue: r ? r.code : 'none', obs: r ? r.obs || 'other' : '', hintLevel: hintLevel[s], firstTry: !records.some(x => x.cycle === cycle && x.event === '步驟檢核' && x.activity === s + 1 && x.actId === type) && !(hintLevel[s] > 0), choice: r ? answerText(s, r.code) : undefined });
       if (r && hintLevel[s] >= 2) tried2.add(s);
-      if (r) { ok = false; errors++; checked.delete(s); if (hintLevel[s] < 3 && mode() !== 'probe') { hintLevel[s]++; log('自動提示', { activity: s + 1, hintLevel: hintLevel[s] }); if (settings.hintGate && hintPending === false) hintPending = s; } }
+      if (r) { ok = false; if (!recorded) errors++; checked.delete(s); if (hintLevel[s] < 3 && mode() !== 'probe') { hintLevel[s]++; log('自動提示', { activity: s + 1, hintLevel: hintLevel[s] }); if (settings.hintGate && hintPending === false) hintPending = s; } }
       else checked.add(s);
     }
     const msgs = {}, tried = {};   // tried：這次的錯答案，讓小幫手認出「同一個答案又試一次」
@@ -899,9 +1235,9 @@
   // ---------- 提示 ----------
   // 第 3 個提示很接近答案：自己解題、還沒試過時，第一次按先提醒「要不要先試試看」，再按一次就給（不鎖按鈕；老師可以關掉）
   const waitTry = s => hintLevel[s] === 2 && settings.tryFirst !== false && mode() === 'self' && !tried2.has(s) && !nudged.has(s);
-  function showHint(s, manual) {
+  function showHint(s, manual, direct = false) {
     if (hintLevel[s] >= 3) return;
-    if (waitTry(s)) { nudged.add(s); log('提醒先試試看', { activity: s + 1 }); const f = $('feedback' + s); if (f) showStatus(f, '要不要先照著提示試一次，按「檢查」？真的不會，再按一次提示。'); return; }
+    if (!direct && waitTry(s)) { nudged.add(s); log('提醒先試試看', { activity: s + 1 }); const f = $('feedback' + s); if (f) showStatus(f, '要不要先照著提示試一次，按「檢查」？真的不會，再按一次提示。'); return; }
     hintLevel[s]++; hintsUsed++;
     log('請求提示', { activity: s + 1, hintLevel: hintLevel[s] });
     if (settings.hintGate) hintPending = s;
@@ -994,21 +1330,24 @@
   function result() {
     const list = records.filter(r => r.cycle === cycle && r.event === '步驟檢核');
     const missed = new Set(list.filter(r => !r.correct).map(r => r.activity - 1));
-    const steps = P() ? new Set(P().steps.map((_, i) => i)) : new Set([...F.active(settings), ...(F.targetInPlan(settings) ? [0] : []), ...(F.unitInReflect(settings) ? [6] : [])]);
+    const steps = P() ? new Set(P().steps.map((_, i) => i)) : new Set([...pages().flat(), ...(F.targetInPlan(settings) ? [0] : []), ...(F.unitInReflect(settings) ? [6] : [])]);
     if (workedSet) for (const n of [...steps]) if (isWorked(n)) steps.delete(n);   // 例題步驟不算進結果
+    // 第 40 版：分階段的「老師示範」題，老師代做、學生沒檢查過的步驟不算學生答對。
+    const shown = ladder() ? new Set(records.filter(r => r.cycle === cycle && r.event === '看示範').map(r => r.activity - 1)) : new Set();
+    for (const n of shown) if (!list.some(r => r.activity - 1 === n)) steps.delete(n);
     const retried = [...steps].filter(n => missed.has(n)).length;
-    const watched = !!workedSet && steps.size === 0;   // 完整例題：沒有自己作答的步驟，不判斷目標
-    const hints = workedSet ? hintLevel.reduce((t, x, i) => t + (isWorked(i) ? 0 : x), 0) : hintTotal(), g = watched ? 'any' : answers.goal || 'any', limit = C.goalLimit[g];
+    const watched = (!!workedSet || shown.size > 0) && steps.size === 0;   // 完整例題：沒有自己作答的步驟，不判斷目標
+    const hints = workedSet ? hintLevel.reduce((t, x, i) => t + (isWorked(i) ? 0 : x), 0) : hintTotal(), g = watched ? 'any' : goal || 'any', limit = C.goalLimit[g];
     const met = g === 'any' || mode() === 'probe' ? true : settings.goalKind === 'firstTry' ? retried <= limit : hints <= limit;
-    return { hints, retried, steps: steps.size, firstTry: steps.size - retried, met, goal: g, watched };
+    return { hints, retried, steps: steps.size, firstTry: steps.size - retried, met, goal: g, watched, shown: shown.size };
   }
   function resultLine(r) {
-    if (workedSet && !r.steps) return '我的結果：這題是例題，你看完了。';
+    if (r.watched) return workedSet ? '我的結果：這題是例題，你看完了。' : '我的結果：這題老師做給你看，你看完了。';
     return settings.goalKind === 'firstTry' ? `我的結果：${r.steps} 步裡，${r.firstTry} 步一次就答對。` : `我的結果：用了 ${r.hints} 個提示。`;
   }
   function earned(r) {
     const b = [];
-    const watched = workedSet && !r.steps;   // 完整例題：只給「完成」，不給表現類的章
+    const watched = r.watched;   // 完整例題：只給「完成」，不給表現類的章
     if (r.met && r.goal !== 'any' && !watched) b.push('goal');
     if (r.hints > 0 || records.some(x => x.cycle === cycle && x.event === '請求AI提示')) b.push('hint');
     if (answers.compared && !isWorked(5)) b.push('check');
@@ -1045,7 +1384,10 @@
     if (inReflect && isWorked(6)) workStep(6);
     if (inReflect && isWorked(6)) setTimeout(lockWorked);
     const list = records.filter(r => r.cycle === cycle && r.event === '步驟檢核' && !r.correct);
-    const stages = [...new Set(list.map(r => titles()[r.activity - 1]).filter(Boolean))];
+    // 第 40 版：答錯後自己改對的，才說「現在會了」；最後由老師做完的，說是老師示範
+    const fixed = a => records.filter(x => x.cycle === cycle && x.event === '步驟檢核' && x.activity === a).at(-1)?.correct;
+    const names = ok => [...new Set(list.filter(r => !!fixed(r.activity) === ok).map(r => titles()[r.activity - 1]).filter(Boolean))];
+    const stages = names(true), helpedStages = names(false);
     const unitDone = !inReflect || checked.has(6);
     const r = result(), probe = mode() === 'probe';
     const goalItem = goalSet().items.find(x => x[0] === r.goal);
@@ -1058,7 +1400,7 @@
       ${r.goal === 'any' ? `<p data-read data-say>${resultLine(r)} 你做完了！</p>` : `${choice('selfMet', '你覺得，有沒有達到目標？', C.selfMet, true)}
       ${judged ? `<p class="result-line ${r.met ? 'met' : 'not-met'}" data-read data-say>${resultLine(r)} ${r.met ? '✅ 達到目標了！' : '❌ 這次還沒達到。'}${accurate ? '你自己判斷得很準！' : '我們一起看一下結果。'}</p>` : ''}
       ${judged && !r.met ? `${choice('cause', '想一想，可能是什麼原因？', C.causes)}${answers.cause ? `<p class="notice" data-read data-say>${C.causeTip[answers.cause]}</p>` : ''}` : ''}`}</div>`;
-    const positive = workedSet && !r.steps ? '你看完了一整題例題！' : stages.length ? `你在「${stages.join('」「')}」多練習了幾次，現在會了！` : '這題每一步都一次就答對！';
+    const positive = r.watched ? (workedSet ? '你看完了一整題例題！' : '你看完老師的示範了！') : stages.length || helpedStages.length ? (stages.length ? `你在「${stages.join('」「')}」多練習了幾次，現在會了！` : '') + (helpedStages.length ? `「${helpedStages.join('」「')}」看過老師怎麼做了，下次自己試試看。` : '') : r.shown ? '你自己做的步驟，每一步都一次就答對！' : '這題每一步都一次就答對！';
     const hintWords = r.hints ? (r.goal === 'g0' ? `你用了 ${r.hints} 個提示。` : `你用了 ${r.hints} 個提示幫自己，很會找幫忙！`) : '你沒有用提示。';
     shell(unitDone ? '完成了！' : '最後一步：寫單位', `${inReflect && !unitDone ? task(6) : (P() ? `<div class="done-banner"><p data-read data-say>${esc(P().done(ctx()))}</p><p class="chant" data-read data-say>${esc(P().chant)}</p><p data-read data-say>${esc(P().transfer)}</p></div>`
         : `<div class="done-banner"><p data-read data-say>面積是 ${esc(answers.total)} 平方公分。</p><p class="chant" data-read data-say>${C.chant[type]}</p><p data-read data-say>${C.transfer[type]}</p></div>`)}
@@ -1094,7 +1436,8 @@
         ['retry', 'new', 'toMap'].forEach(id => { if ($(id)) $(id).disabled = true; });
         if (recorder) toggleRecord();
         const badges = earned(r), secs = startedAt ? Math.round((Date.now() - startedAt) / 1000) : null;
-        log('整題完成', { activity: 7, maxHintLevel: Math.max(...hintLevel), hints: r.hints, errors, goal: r.goal, goalKind: settings.goalKind, goalMet: r.watched ? false : r.met, watched: !!r.watched, selfMet: answers.selfMet || '', confidence: answers.confidence || '', firstTry: r.firstTry, steps: r.steps, secs, badges, dimensions: dims(), firstActionSecs: firstAction, deadClicks });
+        const askTeacher = records.filter(x => x.cycle === cycle && x.actId === type && x.event === '卡住時選擇' && x.askTeacher === 1).length;
+        log('整題完成', { askTeacher, ...(next ? {} : { again: true }), ...(type === 'mixAP' ? { mixOrder: pProblem.order, mixIndex: pProblem.seq } : {}), activity: 7, maxHintLevel: Math.max(...hintLevel), hints: r.hints, errors, goal: r.goal, goalKind: settings.goalKind, goalMet: r.watched ? false : r.met, watched: !!r.watched, selfMet: answers.selfMet || '', confidence: answers.confidence || '', firstTry: r.firstTry, steps: r.steps, secs, badges, dimensions: dims(), firstActionSecs: firstAction, deadClicks });
         // 第 26 版第四階段：題末對照用的快照（小方的正確作品＝這一題每一步最後的答案；學生第一次的作答從紀錄找）
         if (window.areaTutor?.stage?.()) { const snap = titles().map((t, s) => { const first = records.find(x => x.cycle === cycle && x.actId === type && x.event === '步驟檢核' && x.activity === s + 1); return { step: s + 1, title: t, answer: first ? answerText(s) : '', first: first && !first.correct ? first.choice || '' : '' }; }); snap.cycle = cycle; tutorWait = true; window.areaTutor.done(snap, () => { tutorWait = false; if (tutorThen) { const t = tutorThen; tutorThen = null; t(); } }); }
         carry = { cycle, reason: chosenText('reason'), method: answers.nextMethod, cause: !r.met ? answers.cause : '', badges, fadeMsg: adjustFade(!retryQ) };
@@ -1102,9 +1445,22 @@
         log('反思與下一輪調整', { activity: 7, choice: `目標：${probe ? '小測驗' : goalItem ? goalItem[1] : '做完就好'}；結果：${resultLine(r).replace('我的結果：', '')}；自己判斷：${answers.selfMet ? chosenText('selfMet') : '—'}；原因：${answers.cause ? chosenText('cause') : '—'}；幫助我的：${chosenText('reason')}；下一題：${chosenText('nextMethod')}${answers.myReflection ? '；有寫給老師的話' : ''}${voices[cycle] ? '；有錄音' : ''}`, judgment: answers.selfMet || '', reason: carry.reason, cause: answers.cause || '', studentWords: answers.myReflection || '', wroteWords: !!answers.myReflection, nextMethod: carry.method, nextAction: next ? '新題' : '重試' });
         if (next) index = (index + 1) % 3; else keepProblem = true;
         cycle++;
+        if (guided() && next) stageIndex++;   // 第 40 版：分階段照題號走，重做同一題不往下一階段
+        if (scheduled() && next) run.normal++;   // 第 40 版：「再做一次這題」還是同一題，不多算題數
         // 回學習地圖：小老師小方的題末對照做完才離開
         if (toMap) { const go = () => { location.href = mapUrl(); }; if (tutorWait) tutorThen = go; else go(); return; }
         const doneCount = records.filter(x => x.event === '整題完成').length;
+        if (scheduled()) {
+          const go = () => {
+            if (next) advanceLesson(true); else { startQuestion(); focus(); }
+            if (settings.rest && doneCount % settings.rest === 0 && phase !== 'summary') openRest('time');
+          };
+          if (tutorWait) {
+            run.pending = next ? 'next' : 'retry'; saveDraft();
+            tutorThen = () => { delete run.pending; go(); };
+          } else go();
+          return;
+        }
         if (settings.lessonGoal && doneHere() === settings.lessonGoal) openRest('goal');
         else if (settings.rest && doneCount % settings.rest === 0) { openRest('time'); }
         startQuestion(); focus();
@@ -1139,6 +1495,10 @@
   // ---------- 休息一下 ----------
   function openRest(why) {
     const d = $('restDialog'); if (!d || d.open) return;
+    if (paper && !paper.result) {
+      const paused = paper, at = Date.now();
+      d.addEventListener('close', () => { if (paper === paused) paper.start += Date.now() - at; }, { once: true });
+    }
     log('休息', { why: why === 'goal' ? '完成這次的題數' : why === 'time' ? '教師設定的休息時間' : why === 'buddy' ? '小幫手提醒' : '學生自己按休息' });
     let left = 60; $('restLeft').textContent = left;
     clearInterval(openRest.timer);
@@ -1149,7 +1509,7 @@
 
   // ---------- 朗讀 ----------
   function stopRead() {
-    speechToken++;
+    cancelAutoRead(); speechToken++;
     if ('speechSynthesis' in window) speechSynthesis.cancel();
     document.querySelectorAll('.reading').forEach(e => e.classList.remove('reading'));
     if ($('read')) $('read').textContent = '🔊 全部唸給我聽';
@@ -1210,6 +1570,8 @@
 
   // ---------- 教師觀察 ----------
   function summary() {
+    if (phase === 'summary') return '<p>這次的題目都做完了。</p>';
+    if (phase === 'paper') return `<p>${paper.review ? '複習題' : '自己挑戰題'}：${paper.result ? '已送出' : '作答中'}</p>`;
     const list = records.filter(r => r.cycle === cycle);
     const rows = titles().map((t, i) => {
       const a = i + 1, checks = list.filter(r => r.activity === a && r.event === '步驟檢核');
@@ -1225,8 +1587,10 @@
 
   // 本次所有已完成題目的統計
   function allSummary() {
+    const independent = records.filter(r => r.event === '獨立作答');
+    const extra = independent.length ? '<h3>獨立作答</h3>' + independent.map(r => `<p>${esc(r.shape)} · ${r.review ? '複習題' : '自己挑戰題'}：${esc(r.prompt)} 作答 ${esc(r.answerNum)} ${unitNames[r.answerUnit]}，數字${r.numCorrect ? '對' : '錯'}、單位${r.unitCorrect ? '對' : '錯'}（${r.secs} 秒）</p>`).join('') : '';
     const done = records.filter(r => r.event === '整題完成');
-    if (!done.length) return '<h3>本次所有題目</h3><p class="subtle">還沒有完成的題目。</p>';
+    if (!done.length) return extra || '<h3>本次所有題目</h3><p class="subtle">還沒有完成的題目。</p>';
     const rows = done.map(d => {
       const list = records.filter(r => r.cycle === d.cycle && r.shape === d.shape);
       const start = list.find(r => r.event === '整題定標') || list[0];
@@ -1242,7 +1606,7 @@
       const judge = d.selfMet ? ((d.selfMet === 'yes') === !!d.goalMet ? '準' : '不準') : '—';
       return `<tr><td>${d.shape}</td><td>${d.cycle}</td><td>${modeName}</td><td>${wrong.length}</td><td>${!most ? '—' : most[0] === 'multi' ? `${most[2]} 個步驟各 ${most[1]} 次` : (list.find(r => r.activity === Number(most[0]) && r.stepTitle) || {}).stepTitle || (d.shapeKey === type ? titles()[most[0] - 1] : '第 ' + most[0] + ' 步')}</td><td>${d.hints ?? hintCount}</td><td>${Math.floor(secs / 60)} 分 ${secs % 60} 秒</td><td>${met}</td><td>${judge}</td><td>${refl ? esc(refl.reason) : ''}${refl && refl.cause ? '；原因：' + esc((C.causes.find(c => c[0] === refl.cause) || ['', ''])[1]) : ''}</td></tr>`;
     }).join('');
-    return `<h3>本次所有題目</h3><div class="table-wrap"><table class="stats"><thead><tr><th>圖形</th><th>題</th><th>階段</th><th>答錯</th><th>最常卡住</th><th>提示</th><th>時間</th><th>達標</th><th>自評</th><th>學生說什麼幫助他</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+    return extra + `<h3>本次所有題目</h3><div class="table-wrap"><table class="stats"><thead><tr><th>圖形</th><th>題</th><th>階段</th><th>答錯</th><th>最常卡住</th><th>提示</th><th>時間</th><th>達標</th><th>自評</th><th>學生說什麼幫助他</th></tr></thead><tbody>${rows}</tbody></table></div>`;
   }
 
   // 依最近的表現，建議老師調整支持（只建議，不自動改）
@@ -1285,8 +1649,8 @@
 
   // 第 25 版：學生打的字若以 = + - @ 開頭，Excel 會當成公式；前面加 ' 讓它只是文字（純數字如 -3 不動）
   const csvCell = v => { const t = String(v ?? ''); return /^[=+\-@\t\r]/.test(t) && !/^-?\d+(\.\d+)?$/.test(t) ? "'" + t : t; };
-  const CSV_HEAD = ['時間', '圖形', '第幾題', '步驟', '事件', '是否答對', '錯在哪裡', '提示層級', '學生的選擇或內容', '支持程度', '回應方式', '解題流程', '難度', '教學階段', '研究階段', '目標', '把握', '是否達標', '自己判斷', '本題提示數', '一次答對步數', '作答秒數', '得到的章', '單元', '活動編號', '課綱代碼', '第一次動作秒數', '無效點擊次數'];
-  const issueName = { target: '要找什麼', count: '數格子', relation: '操作後比較', base: '點底', first: '底／第一邊', line: '選高的線', second: '高／第二邊', formula: '選算式', ab: '算式數字', total: '計算', verify: '比一比', unit: '單位', none: '' };
+  const CSV_HEAD = ['時間', '圖形', '第幾題', '步驟', '事件', '是否答對', '錯在哪裡', '提示層級', '學生的選擇或內容', '支持程度', '回應方式', '解題流程', '難度', '教學階段', '研究階段', '目標', '把握', '是否達標', '自己判斷', '本題提示數', '一次答對步數', '作答秒數', '得到的章', '單元', '活動編號', '課綱代碼', '第一次動作秒數', '無效點擊次數', '活動代碼', '題目', '作答數字', '作答單位', '數字答對', '單位答對', '複習題', '自動播放', '協助層級', '計算輔助', '使用計算輔助', '請老師次數', '重做同一題', '只看示範或例題'];
+  const issueName = { judge: '面積或周長', unitFirst: '先判斷單位', target: '要找什麼', count: '數格子', relation: '操作後比較', base: '點底', first: '底／第一邊', line: '選高的線', second: '高／第二邊', formula: '選算式', ab: '算式數字', total: '計算', verify: '比一比', unit: '單位', none: '' };
   function exportData() {
     const flowName = { seven: '7 步', three: '3 步', custom: '自訂' };
     const local = t => { const d = new Date(t), z = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}:${z(d.getSeconds())}`; };
@@ -1298,7 +1662,9 @@
       r.event === '整題完成' || r.event === '整題定標' ? ({ low: '不太有把握', mid: '有一點把握', high: '很有把握' }[r.confidence] || '') : '',
       r.goalMet === undefined ? '' : r.goalMet ? '是' : '否', r.selfMet ? (r.selfMet === 'yes' ? '有達到' : '還沒有') : '',
       r.event === '整題完成' ? r.hints ?? '' : '', r.firstTry ?? '', r.secs ?? '', (r.badges || []).map(b => C.badges[b][1]).join('、'),
-      ...(() => { const a = ACT && ACT.info(r.actId || r.shapeKey); const u = a && ACT.UNITS.find(x => x.id === a.unit); return a ? [u ? u.title : '', a.no, a.code] : ['', '', '']; })(), r.firstActionSecs ?? '', r.deadClicks ?? '']);
+      ...(() => { const a = ACT && ACT.info(r.actId || r.shapeKey); const u = a && ACT.UNITS.find(x => x.id === a.unit); return a ? [u ? u.title : '', a.no, a.code] : ['', '', '']; })(), r.firstActionSecs ?? '', r.deadClicks ?? '',
+      r.actId || '', r.prompt ?? '', r.answerNum ?? '', r.answerUnit ?? '', ...[r.numCorrect, r.unitCorrect, r.review, r.auto].map(x => x === undefined ? '' : x ? '是' : '否'),
+      r.ladder ?? '', r.event === '計算輔助' ? r.aid : '', r.aidUsed === undefined ? '' : r.aidUsed ? '是' : '否', r.event === '整題完成' ? r.askTeacher ?? '' : '', ...(r.event === '整題完成' ? [r.again, r.watched].map(x => x ? '是' : '否') : ['', ''])]);
     const csv = '﻿' + [CSV_HEAD, ...rows].map(row => row.map(v => '"' + csvCell(v).replaceAll('"', '""') + '"').join(',')).join('\r\n');
     const name = `area-record_${new Date().toISOString().slice(0, 10)}_${String(Date.now()).slice(-4)}.csv`;   // 英數檔名：中文檔名在部分瀏覽器會變成沒有副檔名的 download
     const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })), a = document.createElement('a');
@@ -1314,7 +1680,7 @@
   const REASONS = [['lowAccuracy', '答對率偏低'], ['manyHints', '提示用得多'], ['accurateButHints', '答對率高，但還靠提示'], ['independent', '已能獨立完成'], ['engagement', '情緒或專注'], ['taskLoad', '題量或流程負荷'], ['other', '其他']];
   const DIR = { increase: '增加支持', decrease: '減少支持', advance: '進階', maintain: '維持', load: '任務負荷', other: '其他' };
   const SAVE_ERR = { one_step_only: '減少支持一次只能調一級（例如只關掉一種方法，或示範只晚一步）。', no_change: '設定沒有改變。若要維持，請按「維持原設定」。', offline: '連不上網站，設定沒有存。', research_off: '還沒選學生代號。', teacher_required: '用班級代碼登入的平板不能調整支持設定。請老師用教師代號登入這台平板，或到教師備課頁調整。', not_your_student: '這位學生不是您班上的學生。' };
-  const classSettings = () => { const c = F.settings(L()); return Object.fromEntries(['support', 'mode', 'methods', 'video', 'tryFirst', 'lessonGoal', 'flow'].filter(k => c[k] !== undefined).map(k => [k, c[k]])); };
+  const classSettings = () => { const c = F.settings(L()); return Object.fromEntries(['support', 'mode', 'methods', 'video', 'tryFirst', 'lessonGoal', 'flow', ...Object.keys(F.aidLabels)].filter(k => c[k] !== undefined).map(k => [k, c[k]])); };
   function researchSupport() {
     if (!researchOn() || !type) return '';
     const m = settings.methods || ['mark', 'row', 'self'], on = v => m.includes(v) ? 'checked' : '';
@@ -1322,14 +1688,15 @@
       ${P() ? '' : `<p class="subtle">可用的方法（越上面越具體）：</p><label><input type="checkbox" id="mMark" ${on('mark')}> 逐格點數</label><label><input type="checkbox" id="mRow" ${on('row')}> 一排一排累加</label><label><input type="checkbox" id="mSelf" ${on('self')}> 自己想</label>`}
       <label>示範影片出現的時機<select id="videoWhen"><option value="always">一開始就可以看（較早）</option><option value="hint">看完提示後才可以看</option><option value="off">不提供</option></select></label>
       <label><input type="checkbox" id="tryFirstBox" ${settings.tryFirst ? 'checked' : ''}> 先試一次再看下一層提示</label>
-      <label>這次做幾題<select id="goalCount"><option value="0">不限</option><option value="3">3 題</option><option value="5">5 題</option><option value="8">8 題</option><option value="10">10 題</option></select></label>
+      <label>這次做幾題<select id="goalCount"><option value="0">不限</option><option value="2">2 題</option><option value="3">3 題</option><option value="5">5 題</option><option value="8">8 題</option><option value="10">10 題</option></select></label>
       ${P() ? '' : `<label>解題流程<select id="flowSel"><option value="seven">7 步完整</option><option value="three">3 步精簡</option></select></label>`}
+      ${F.aidForm(settings)}
       <label>主要理由（改設定時必填）<select id="reason"><option value="">請選擇</option>${REASONS.map(([k, t]) => `<option value="${k}">${t}</option>`).join('')}</select></label>
       <label>補充（60 字內，勿寫姓名）<input id="reasonNote" maxlength="60"></label>
-      <p class="subtle">減少支持一次只能調一級；朗讀、注音、字級等閱讀輔助不在這裡調整，全程保留。</p></fieldset>`;
+      <p class="subtle">減少支持一次只能調一級。手動朗讀鍵、注音、字級等閱讀輔助全程保留。</p></fieldset>`;
   }
   function researchFields() {
-    const out = { video: $('videoWhen').value, tryFirst: $('tryFirstBox').checked, lessonGoal: Number($('goalCount').value) };
+    const out = { ...F.readAids(), video: $('videoWhen').value, tryFirst: $('tryFirstBox').checked, lessonGoal: Number($('goalCount').value) };
     if (!P()) { out.methods = [['mMark', 'mark'], ['mRow', 'row'], ['mSelf', 'self']].filter(([id]) => $(id).checked).map(x => x[1]); if (!out.methods.length) out.methods = settings.methods || ['self']; out.flow = $('flowSel').value; }
     return out;
   }
@@ -1357,12 +1724,12 @@
       <label>實際行為（勿填姓名）<textarea id="evidence" maxlength="300"></textarea></label>${button('saveObservation', '記下觀察')}<p id="observed" role="status"></p>
       ${settings.ai ? `${button('aiSummary', '請 AI 整理本題紀錄')}<p id="aiSummaryText" class="notice" role="status">只使用點擊次數，不傳送教師筆記。</p>` : ''}
       <p>目前 ${records.length} 筆紀錄（含其他圖形）；換圖形、重新整理都會保留，關掉這個分頁才會清除，請在課後下載。</p>${button('clearRecords', '清除本分頁紀錄（換下一位學生時）')}<p id="clearMsg" role="status"></p>${button('export', '下載 CSV', 'primary')}<p id="exportResult" role="status"></p>`;
-    $('support').value = settings.support; $('response').value = response; $('mode').value = mode(); $('studyPhase').value = studyPhase;
-    if ($('videoWhen')) { $('videoWhen').value = settings.video || 'hint'; $('goalCount').value = String(settings.lessonGoal || 0); if ($('flowSel')) $('flowSel').value = settings.flow === 'three' ? 'three' : 'seven'; toolInit = researchFields(); }
+    $('support').value = settings.support; $('response').value = response; $('mode').value = settings.mode; $('studyPhase').value = studyPhase;
+    if ($('videoWhen')) { $('videoWhen').value = settings.video || 'hint'; $('goalCount').value = String(settings.lessonGoal || 0); F.bindAidPlan({ paper: supportsPaper(type), bc: window.areaResearch?.phase() === 'BC' }); if ($('flowSel')) $('flowSel').value = settings.flow === 'three' ? 'three' : 'seven'; toolInit = researchFields(); }
     $('apply').onclick = async () => {
       const R = researchOn(), msg = t => { $('applyMsg').textContent = t; $('applyMsg').hidden = !t; };
       const next = { support: $('support').value, ...(type ? { mode: $('mode').value } : {}) };
-      const prevMode = mode();
+      const prevMode = settings.mode;
       if (R && type) {
         // 第 26 版：存成這位學生的個別設定，記下改前改後、時間和主要理由；方向由網站依規則歸類
         const rf = researchFields(), changes = Object.fromEntries([...Object.entries(next).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(settings[k] ?? (k === 'mode' ? 'self' : undefined))), ...Object.entries(rf).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(toolInit[k]))]);
@@ -1378,7 +1745,7 @@
         if (type) L().settings = { ...L().settings, support: settings.support };
         if (type && next.mode !== prevMode) { settings.mode = next.mode; L().settings = { ...L().settings, mode: settings.mode }; }
       }
-      if (type && mode() !== prevMode) { const toProbe = mode() === 'probe' || prevMode === 'probe'; if (toProbe || settings.fading) { if (settings.fading) cycle++; if (!R) log('調整支持', { activity: step() }); $('tools').close(); startQuestion(); return; } }
+      if (type && settings.mode !== prevMode) { const toProbe = settings.mode === 'probe' || prevMode === 'probe'; if (toProbe || settings.fading) { if (toProbe) { run = freshRun(); doneBase = doneAll(); } if (settings.fading || separate()) cycle++; if (!R) log('調整支持', { activity: step() }); $('tools').close(); startQuestion(); return; } }
       if (settings.support === 'full' && answers.useProduct) { answers.useProduct = false; invalidate('useProduct'); }
       if (!R) log('調整支持', { activity: step() });
       $('tools').close(); render();
@@ -1416,7 +1783,7 @@
   function updateGlow() {
     if (practice) return;   // 操作練習自己決定哪裡發光
     document.querySelectorAll('.glow-next').forEach(e => e.classList.remove('glow-next'));
-    if (!type || settings.guide === false || tourOn || mode() === 'demo') return;
+    if (!type || separate() || settings.guide === false || tourOn || mode() === 'demo') return;
     let el = null;
     if (phase === 'solve') {
       const n = $('next'), act = [...document.querySelectorAll('.activity')].find(a => !checked.has(Number(a.dataset.stage)));
@@ -1484,10 +1851,13 @@
   // ---------- 閱讀輔助：注音、字級、高對比（學生自己切換的會蓋過老師的預設） ----------
   // 換下一位學生：清掉上一位的紀錄、題號、逐步留空進度和閱讀輔助，從第 1 題重新開始
   function resetStudent() {
-    records = []; saveRecords(); doneBase = 0; cycle = 1; index = 0; startedAt = 0;   // 第 28 版：新學生還沒按「開始」，重新整理不算一題 keepProblem = false; pProblem = null; voices = {}; fadeFull = false; retryQ = false; carry = null;
-    try { sessionStorage.removeItem(FADE_KEY); sessionStorage.removeItem(AID_KEY); sessionStorage.removeItem(DRAFT_KEY); sessionStorage.removeItem(OWN_KEY); } catch { /* 略過 */ }
+    readKey = ''; cancelAutoRead();
+    run = freshRun(); stageIndex = 0; paper = null; phase = 'plan'; workedSet = null; practice = null;
+    records = []; saveRecords(); doneBase = 0; cycle = 1; index = 0; startedAt = 0;   // 第 28 版：新學生還沒按「開始」，重新整理不算一題
+    keepProblem = false; pProblem = null; voices = {}; fadeFull = false; retryQ = false; carry = null;
+    try { sessionStorage.removeItem(RUN_KEY); sessionStorage.removeItem(FADE_KEY); sessionStorage.removeItem(AID_KEY); sessionStorage.removeItem(DRAFT_KEY); sessionStorage.removeItem(OWN_KEY); } catch { /* 略過 */ }
     applyReading();
-    if (type) startQuestion(); else render();
+    if (type) { settings = ownSettings(); if (scheduled()) advanceLesson(); else startQuestion(); } else render();
   }
   const AID_KEY = 'area-reading-v18';
   function aidPrefs() { try { return JSON.parse(sessionStorage.getItem(AID_KEY) || '{}') || {}; } catch { return {}; } }
@@ -1503,6 +1873,7 @@
   function applySimple() {
     const root = document.documentElement, on = !!type && settings.simple !== false;
     root.classList.toggle('simple', on);
+    root.classList.toggle('area-simple', on && settings.autoRead && ACT.pkgOf(type)?.id === 'area');
     for (const k of F.SIMPLE_ITEMS) root.classList.toggle('show-' + k, !on || (settings.simpleShow || []).includes(k));
   }
   function setAid(k, v) { const p = aidPrefs(); p[k] = v; try { sessionStorage.setItem(AID_KEY, JSON.stringify(p)); } catch { /* 略過 */ } applyReading(); if (type) log('閱讀輔助', { activity: step(), aid: k, value: String(v) }); }
@@ -1511,6 +1882,7 @@
     $('aidSize').onclick = () => setAid('textSize', { normal: 'large', large: 'xlarge', xlarge: 'normal' }[reading().textSize]);
     $('aidContrast').onclick = () => setAid('contrast', !reading().contrast);
     $('restBtn').onclick = () => openRest('student');
+    $('restDialog').addEventListener('close', readWhenReady);
     $('restDone').onclick = () => { clearInterval(openRest.timer); $('restDialog').close(); if (type) log('休息結束', { activity: step() }); };
   }
 
@@ -1557,10 +1929,10 @@
     // 第 26 版第四階段：小老師小方
     window.areaTutor?.attach({ mode, phase: () => type ? phase : 'map', steps: () => current().filter(s => !isWorked(s)), passed: s => checked.has(s), title: s => titles()[s] || '', titles: () => titles().slice(0, P() ? P().steps.length : 7), act: () => type || '', cycle: () => cycle, log, voice: pickVoice });
     window.areaBuddy?.attach({
-      settings: () => window.areaResearch && !window.areaResearch.cameraAllowed() ? { ...settings, attention: false } : settings, mode, step,
+      settings: () => separate() ? { ...settings, buddy: false, attention: false } : window.areaResearch && !window.areaResearch.cameraAllowed() ? { ...settings, attention: false } : settings, mode, step,
       phase: () => type ? phase : 'map',
       steps: () => current().filter(s => !isWorked(s)),
-      passed: s => checked.has(s), hintLevel: s => hintLevel[s] || 0, stuckOpen: s => stuckOpen === s,
+      passed: s => checked.has(s), hintLevel: s => hintLevel[s] || 0, stuckOpen: s => least() || stuckOpen === s,
       busy: () => hintPending !== false || videoOpen.size > 0,
       hint: s => { if (hintLevel[s] < 3) showHint(s, true); },
       stuck: s => { if (stuckOpen === s) return; stuckOpen = s; log('我卡住了', { activity: s + 1, by: '小幫手' }); rerenderKeep(); },
@@ -1595,12 +1967,24 @@
       lessons.activities = lessons.activities || {};
       if (P() && !lessons.activities[type]) lessons.activities[type] = {};
       loadRecords(); doneBase = doneAll();
+      stageIndex = records.filter(r => r.actId === type && r.event === '整題完成' && r.mode !== 'probe' && !r.again).length;
       if (type && blockedByMap(type)) { location.replace(mapUrl()); return; }
-      if (P()) { settings = ownSettings(); if (!settings.ai) $('apiSettings').hidden = true; pProblem = P().makeProblem(level(), index, Math.random, { done: doneAll() }); resumed = loadDraft(); }
+      if (P()) { settings = ownSettings(); if (!settings.ai) $('apiSettings').hidden = true; pProblem = makeActivityProblem(); }
       else if (type) { settings = ownSettings(); orders.lines = F.shuffle(['A', 'B', 'C']); if (!settings.ai) $('apiSettings').hidden = true; if (settings.mode === 'probe') probeDims = F.randomProblem(type, settings.difficulty === 'custom' ? 'standard' : settings.difficulty); }
       attachBuddy(); applyReading();
-      window.areaResearch?.init(lessons.research, { records: () => records, settings: () => settings, activity: () => ({ id: type || '', name: type ? nameOf() : '' }), step, log, changed: () => render(), reset: resetStudent, refresh: () => { if (type) settings = ownSettings(); }, classCode: session.classCode || '', workspace: session.workspace || '', scope: (session.workspace || '') + '/' + (session.className || '') });
-      if (resumed) log('重新整理後接著做', { activity: page + 1 });
+      window.areaResearch?.init(lessons.research, { records: () => records, settings: () => ({ ...settings, mode: mode() }), independent: () => phase === 'paper', activity: () => ({ id: type || '', name: type ? nameOf() : '' }), step, log, changed: () => render(), reset: resetStudent, refresh: () => { if (type) settings = ownSettings(); }, classCode: session.classCode || '', workspace: session.workspace || '', scope: (session.workspace || '') + '/' + (session.className || '') });
+      if (type) {
+        settings = ownSettings(); applyReading();
+        resumed = extended() ? loadRun() : loadDraft();
+        if (!resumed && scheduled() && paperCount() === settings.lessonGoal) return advanceLesson();
+      }
+      // 第 40 版：題末對照期間重整，前一題已記錄完成，不可再次提交反思。
+      if (resumed && run.pending) {
+        const again = run.pending === 'retry'; delete run.pending;
+        if (!again) return advanceLesson(true);
+        keepProblem = true; startQuestion(); return focus();
+      }
+      if (resumed && phase !== 'summary') log('重新整理後接著做', { activity: extended() ? step() : page + 1 });
       render();
     } catch (error) { shell('教材暫時無法載入', `<p>${esc(error.message)}</p><a href="/">返回入口</a>`); }
   }

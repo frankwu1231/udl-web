@@ -91,7 +91,7 @@
         solve: ctx => { ctx.answers.total = String(area(ctx.problem)); }, say: ex => `面積是 ${area(ex.problem)}。` },
       { title: '寫單位', ids: ['unit'], hints: ['面積的單位是什麼？', '不是公分。', '面積要寫平方公分。'],
         think: '面積的單位是平方公分。', together: '一起想：面積的單位？',
-        answer: ctx => `<p class="notice" data-read data-say>你的答案：${esc(ctx.answers.total ?? '')}</p>${ctx.choice('unit', '面積用哪個單位？', [['cm2', '平方公分'], ['cm', '公分'], ['m', '公尺']])}`,
+        answer: ctx => `${ctx.hint(6) >= 2 ? traFig(ctx, { pulse: true }) + '<p class="figure-note" data-read>蓋滿裡面 → 平方公分</p>' : ''}<p class="notice" data-read data-say>你的答案：${esc(ctx.answers.total ?? '')}</p>${ctx.choice('unit', '面積用哪個單位？', [['cm2', '平方公分'], ['cm', '公分'], ['m', '公尺']])}`,
         check: ctx => !ctx.answers.unit ? { code: 'unit', msg: '選一個單位。' } : ctx.answers.unit === 'cm2' ? null : { code: 'unit', obs: 'unitLength', msg: '這是量長度的。面積要用平方公分。' },
         solve: ctx => { ctx.answers.unit = 'cm2'; }, say: () => '面積的單位是平方公分。' }
     ],
@@ -115,10 +115,10 @@
   const NUMS = { easy: [[4, 2], [3, 2], [5, 3]], standard: [[8, 5], [6, 4], [9, 6]], challenge: [[12, 8], [10, 6], [14, 9]] };
   const UNIT = { cm2: '平方公分', m2: '平方公尺', cm: '公分', m: '公尺' };
   // 題目情境的簡圖：標出長和寬（三角形標底和高）；知道要算什麼後，面積塗滿、周長描邊
-  function wordFig(ctx) {
+  function wordFig(ctx, pulse = false) {
     const p = ctx.problem, tp = T[p.tp], u0 = p.unit.startsWith('m') ? '公尺' : '公分', k = ctx.answers.kind === p.kind && ctx.checked(0) ? p.kind : '';
     const w = 220, h = tp.sq ? 220 : tp.tri ? 150 : Math.max(90, Math.round(220 * p.b / p.a));
-    const fill = k === 'area' ? 'ac-fill' : 'ac-empty', edge = k === 'per' ? ' ac-per' : '';
+    const fill = pulse ? 'ac-fill ac-pulse' : k === 'area' ? 'ac-fill' : 'ac-empty', edge = k === 'per' ? ' ac-per' : '';
     const shape = tp.tri ? `<polygon points="0,${h} ${w},${h} ${w * .35},0" class="${fill}"/><polygon points="0,${h} ${w},${h} ${w * .35},0" class="ac-outline${edge}"/><path d="M${w * .35} 0V${h}" class="ac-cut on"/><text x="${w * .35 + 8}" y="${h / 2}" class="ac-len">高 ${p.b} ${u0}</text>`
       : `<rect width="${w}" height="${h}" class="${fill}"/><rect width="${w}" height="${h}" fill="none" class="ac-outline${edge}"/><text x="${w + 10}" y="${h / 2}" class="ac-len">${tp.sq ? '' : `${p.b} ${u0}`}</text>`;
     const label = tp.tri ? `底 ${p.a} ${u0}` : `${tp.sq ? '邊長 ' : ''}${p.a} ${u0}`;
@@ -154,7 +154,7 @@
         solve: ctx => { ctx.answers.answer = String(ctx.problem.answer); }, say: ex => `答案是 ${ex.problem.answer}。` },
       { title: '寫單位', ids: ['unit'], hints: ['題目的長度用公分還是公尺？', '面積要加「平方」；周長不用。', '公尺 → 平方公尺；公分 → 平方公分。周長就是公分或公尺。'],
         think: '看題目的長度單位，面積要加「平方」。', together: '一起想：答案的單位？',
-        answer: ctx => `<p class="notice" data-read data-say>你的答案：${esc(ctx.answers.answer ?? '')}</p>${ctx.choice('unit', '答案用哪個單位？', [['cm2', '平方公分'], ['m2', '平方公尺'], ['cm', '公分'], ['m', '公尺']], true)}`,
+        answer: ctx => `${ctx.hint(3) >= 2 && ctx.problem.kind === 'area' ? wordFig(ctx, true) + `<p class="figure-note" data-read>蓋滿裡面 → ${UNIT[ctx.problem.unit]}</p>` : ''}<p class="notice" data-read data-say>你的答案：${esc(ctx.answers.answer ?? '')}</p>${ctx.choice('unit', '答案用哪個單位？', [['cm2', '平方公分'], ['m2', '平方公尺'], ['cm', '公分'], ['m', '公尺']], true)}`,
         check: ctx => { const u = ctx.answers.unit, p = ctx.problem; if (!u) return { code: 'unit', msg: '選一個單位。' }; if (u === p.unit) return null; const areaU = u.endsWith('2'); return { code: 'unit', obs: p.kind === 'area' && !areaU ? 'unitLength' : p.kind === 'per' && areaU ? 'unitArea' : 'unitScale', msg: p.kind === 'area' && !areaU ? '面積的單位要有「平方」。' : p.kind === 'per' && areaU ? '周長是長度，不用「平方」。' : '看題目的長度是公分還是公尺。' }; },
         solve: ctx => { ctx.answers.unit = ctx.problem.unit; }, say: ex => `單位是${UNIT[ex.problem.unit]}。` }
     ],

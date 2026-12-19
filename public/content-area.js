@@ -21,6 +21,7 @@
     { id: 'perimeter', unit: 'u2', no: '2-1', title: '周長：沿著邊走一圈', code: 'S-4-3', icon: '🚶', kind: 'plugin' },
     { id: 'which', unit: 'u2', no: '2-2', title: '要算面積還是周長', code: 'S-4-3', icon: '❓', kind: 'plugin' },
     { id: 'samePerimeter', unit: 'u2', no: '2-3', title: '周長一樣，面積也一樣嗎', code: 'S-4-3', icon: '🟰', kind: 'plugin' },
+    { id: 'mixAP', unit: 'u2', no: '2-4', title: '面積還是周長：混合練習', code: 'S-4-3', icon: '📐', kind: 'plugin' },
     { id: 'rectangle', unit: 'u3', no: '3-1', title: '長方形的面積', code: 'S-4-3、R-4-3', icon: '▭', kind: 'shape' },
     { id: 'square', unit: 'u3', no: '3-1', title: '正方形的面積', code: 'S-4-3、R-4-3', icon: '◻️', kind: 'shape' },
     { id: 'inverse', unit: 'u3', no: '3-2', title: '知道面積，找邊長', code: 'S-4-3', icon: '🔁', kind: 'plugin' },
@@ -39,7 +40,7 @@
   // 課綱路徑（老師一鍵套用，再依 IEP 增減）
   const PATHS = {
     g3: { title: '三年級版', ids: ['compare', 'tile', 'conserve', 'estimate', 'rectangle', 'square'] },
-    g4: { title: '四年級版', ids: ['compare', 'tile', 'conserve', 'estimate', 'perimeter', 'which', 'samePerimeter', 'rectangle', 'square', 'inverse', 'arrange', 'composite', 'squareMeter', 'word', 'arMat', 'arBorder', 'arRoom', 'arGarden'] },
+    g4: { title: '四年級版', ids: ['compare', 'tile', 'conserve', 'estimate', 'perimeter', 'which', 'samePerimeter', 'mixAP', 'rectangle', 'square', 'inverse', 'arrange', 'composite', 'squareMeter', 'word', 'arMat', 'arBorder', 'arRoom', 'arGarden'] },
     life: { title: '家裡的小設計師（生活應用，可當類化探測）', ids: ['word', 'arMat', 'arBorder', 'arRoom', 'arGarden'] },
     g5: { title: '五年級延伸', ids: LIST.map(a => a.id) },
     all: { title: '全部', ids: LIST.map(a => a.id) }

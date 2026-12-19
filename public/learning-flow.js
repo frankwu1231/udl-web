@@ -3,7 +3,40 @@
 (() => {
   // 活動編號：0 看題目、1 數格／操作、2 找底（第一個邊長）、3 找高（另一個邊長）、4 列算式、5 計算與比較、6 單位
   const OPTIONAL = [0, 1, 2, 3];
+  // 第 40 版：備課與教師觀察共用同一組欄位與型別。
+  const aidLabels = { judgeFirst: '先判斷面積或周長與單位', demoFirst: '第一次進入每一步先播示範', modeLadder: '第 1 題老師示範、第 2 題一起做，之後依教學階段練習', autoRead: '自動朗讀每一步的題目', leastPrompt: '我卡住了：依序給提示、看示範、請老師', paperLast: '最後幾題自己挑戰', mixReview: '插入前面單元的複習題', calcAid: '計算輔助' };
+  const aidOptions = { paperLast: [0, 1, 2], mixReview: [0, 2, 3], calcAid: ['off', 'times', 'add'] };
+  const aidDefaults = { judgeFirst: false, paperLast: 0, mixReview: 0, demoFirst: false, modeLadder: false, autoRead: false, leastPrompt: false, calcAid: 'off' };
+  const aidForm = s => Object.entries(aidLabels).map(([k, label]) => {
+    const list = aidOptions[k];
+    if (!list) return `<label class="check"><input type="checkbox" id="${k}" ${s[k] ? 'checked' : ''}> ${label}</label>`;
+    return `<label>${label}<select id="${k}">${list.map(v => `<option value="${v}"${s[k] === v ? ' selected' : ''}>${({ off: '關閉', times: '九九表', add: '連加條' })[v] || (v ? v + ' 題' : '關閉')}</option>`).join('')}</select></label>`;
+  }).join('') + '<p class="subtle">自己挑戰和混合複習只在「這次做幾題」設為固定題數時生效，選「不限」時不生效。</p><p id="aidPlan" class="subtle" role="status"></p>';
+  // 第 40 版：先告訴老師這次實際會有哪些題，避免題數少時沒有「一起做」和複習。
+  // 第 40 版第 1 輪複測後：自己挑戰題不會吃掉「老師示範」「一起做」那兩題
+  const paperCount = (goal, { paperLast = 0, modeLadder = false } = {}) => goal > 0 ? Math.min(paperLast || 0, Math.max(0, goal - (modeLadder ? 2 : 0))) : 0;
+  // paper：這個活動有沒有自己挑戰題。bc：學生在研究 BC 階段（小老師取代分階段）。
+  function aidPlan(goal, { paperLast = 0, mixReview = 0, modeLadder = false }, { paper = true, bc = false, teacherPage = false } = {}) {
+    const note = teacherPage && modeLadder && paperLast && paper ? '研究 BC 階段由小老師取代分階段，自己挑戰會照設定的題數。' : '';
+    if (!goal || !(paperLast || mixReview)) return '';   // 老師兩項都沒選才不說明
+    if (!paper) paperLast = 0;
+    if (bc) modeLadder = false;
+    const normal = goal - paperCount(goal, { paperLast, modeLadder }), review = Math.min(mixReview, Math.floor(normal / 2));
+    const missing = !normal ? (bc ? '沒有一般題，學生不會練到小老師' : '沒有一般題可以練習') : modeLadder && normal < 3 ? (normal < 2 ? '學生不會練到「一起做」和「自己做」' : '學生不會練到「自己做」') : '';
+    const tips = [missing, mixReview && !review && '一般題不到 2 題，不會出現複習題'].filter(Boolean);
+    return (paper ? '' : '這個活動沒有自己挑戰題。') + `這次 ${goal} 題：一般題 ${normal} 題、自己挑戰 ${goal - normal} 題，另外複習最多 ${review} 題。` + (tips.length ? `${tips.join('；')}。建議增加題數，或把自己挑戰改少。` : '') + note;
+  }
+  function bindAidPlan(info) {
+    const $ = id => document.getElementById(id), goal = $('lessonGoal') || $('goalCount'), ids = ['paperLast', 'mixReview', 'modeLadder'];
+    const draw = () => { if ($('aidPlan') && goal) $('aidPlan').textContent = aidPlan(Number(goal.value), readAids(), info); };
+    [goal, ...ids.map($)].forEach(el => el?.addEventListener('change', draw)); draw();
+  }
+  const readAids = () => Object.fromEntries(Object.keys(aidLabels).map(k => {
+    const el = document.getElementById(k);
+    return [k, el.type === 'checkbox' ? el.checked : k === 'calcAid' ? el.value : Number(el.value)];
+  }));
   const defaults = {
+    ...aidDefaults,
     flow: 'seven',          // seven｜three｜custom
     keep: [0, 1, 2, 3],     // 自訂時保留的可省略活動
     support: 'full',        // full：自動顯示第一層提示；faded：需要時才看
@@ -54,12 +87,12 @@
   const SIMPLE_ITEMS = ['aids', 'say', 'progress', 'selfAsk', 'hint'];
   // 第 30 版：建議設定（一鍵套用到全部活動；套用後老師仍可微調，畫面會標出改過幾項）
   const PROFILES = {
-    mid: { name: '輕度智能障礙建議', note: '題目簡單、提示自動出現、每一步都可以看示範、國字加注音、字大一點；做 5 題提醒休息。', settings: { difficulty: 'easy', support: 'full', video: 'always', tryFirst: true, srlAsk: 'first', confidence: false, selfAsk: false, zhuyin: true, textSize: 'large', buddy: true, buddyWait: 60, buddyVoice: true, simple: true, simpleShow: ['say'], guide: true, practice: true, tour: true, rest: 3, lessonGoal: 5 } },
-    ld: { name: '學習障礙建議', note: '標準難度、需要時才看提示、保留朗讀鍵和自問卡、字大一點。', settings: { difficulty: 'standard', support: 'faded', video: 'hint', tryFirst: true, srlAsk: 'first', confidence: true, selfAsk: true, zhuyin: false, textSize: 'large', buddy: true, buddyWait: 60, buddyVoice: true, simple: true, simpleShow: ['say', 'selfAsk'], guide: true, practice: true, tour: true, rest: 0, lessonGoal: 0 } },
-    general: { name: '一般練習', note: '標準難度、需要時才看提示、顯示進度和提示鍵，每 3 題問一次目標。', settings: { difficulty: 'standard', support: 'faded', video: 'hint', tryFirst: true, srlAsk: 'every3', confidence: true, selfAsk: true, zhuyin: false, textSize: 'normal', buddy: true, buddyWait: 60, buddyVoice: false, simple: true, simpleShow: ['progress', 'hint'], guide: false, practice: true, tour: true, rest: 0, lessonGoal: 0 } }
+    mid: { name: '輕度智能障礙建議', note: '題目簡單、提示自動出現、每一步都可以看示範、國字加注音、字大一點；做 5 題提醒休息。', settings: { difficulty: 'easy', support: 'full', video: 'always', tryFirst: true, srlAsk: 'first', confidence: false, selfAsk: false, zhuyin: true, textSize: 'large', buddy: true, buddyWait: 60, buddyVoice: true, simple: true, simpleShow: ['say'], guide: true, practice: true, tour: true, rest: 3, lessonGoal: 5, judgeFirst: true, paperLast: 2, mixReview: 2, demoFirst: true, modeLadder: true, autoRead: true, leastPrompt: true, calcAid: 'add' } },
+    ld: { name: '學習障礙建議', note: '標準難度、需要時才看提示、保留朗讀鍵和自問卡、字大一點。', settings: { difficulty: 'standard', support: 'faded', video: 'hint', tryFirst: true, srlAsk: 'first', confidence: true, selfAsk: true, zhuyin: false, textSize: 'large', buddy: true, buddyWait: 60, buddyVoice: true, simple: true, simpleShow: ['say', 'selfAsk'], guide: true, practice: true, tour: true, rest: 0, lessonGoal: 0, ...aidDefaults } },
+    general: { name: '一般練習', note: '標準難度、需要時才看提示、顯示進度和提示鍵，每 3 題問一次目標。', settings: { difficulty: 'standard', support: 'faded', video: 'hint', tryFirst: true, srlAsk: 'every3', confidence: true, selfAsk: true, zhuyin: false, textSize: 'normal', buddy: true, buddyWait: 60, buddyVoice: false, simple: true, simpleShow: ['progress', 'hint'], guide: false, practice: true, tour: true, rest: 0, lessonGoal: 0, ...aidDefaults } }
   };
   const profileDiff = (s, id) => { const p = PROFILES[id]; return p ? Object.keys(p.settings).filter(k => JSON.stringify(s[k] ?? defaults[k]) !== JSON.stringify(p.settings[k])) : []; };
-  const SRL_ASK = ['first', 'every3', 'always', 'off'], LESSON_GOALS = [0, 3, 5, 8, 10];
+  const SRL_ASK = ['first', 'every3', 'always', 'off'], LESSON_GOALS = [0, 2, 3, 5, 8, 10];
   const validNames = n => n === undefined || (!!n && typeof n === 'object' && !Array.isArray(n) && Object.entries(n).every(([k, v]) => /^[0-6]$/.test(k) && typeof v === 'string' && v.trim().length <= 12 && !/[<>&"'`]/.test(v)));
   const METHODS = ['mark', 'row', 'self'];
   const MODES = ['self', 'together', 'demo', 'probe'];
@@ -99,7 +132,8 @@
       && ['easy', 'standard', 'challenge', 'custom'].includes(s.difficulty)
       && ['slow', 'normal', undefined].includes(s.rate)
       && (s.keep === undefined || (Array.isArray(s.keep) && s.keep.every(v => OPTIONAL.includes(v))))
-      && ['confidence', 'selfAsk', 'badges', 'voice', 'handsOn', 'zhuyin', 'contrast', 'convert', 'fading', 'buddy', 'buddyVoice', 'attention', 'tryFirst', 'simple', 'tour', 'guide', 'practice'].every(k => s[k] === undefined || typeof s[k] === 'boolean')
+      && Object.entries(aidOptions).every(([k, list]) => s[k] === undefined || list.includes(s[k]))
+      && ['judgeFirst', 'demoFirst', 'modeLadder', 'autoRead', 'leastPrompt', 'confidence', 'selfAsk', 'badges', 'voice', 'handsOn', 'zhuyin', 'contrast', 'convert', 'fading', 'buddy', 'buddyVoice', 'attention', 'tryFirst', 'simple', 'tour', 'guide', 'practice'].every(k => s[k] === undefined || typeof s[k] === 'boolean')
       && (s.simpleShow === undefined || (Array.isArray(s.simpleShow) && s.simpleShow.length <= SIMPLE_ITEMS.length && s.simpleShow.every(v => SIMPLE_ITEMS.includes(v))))
       && [undefined, 30, 60, 90].includes(s.buddyWait) && [undefined, 3, 5, 8].includes(s.attentionSec)
       && [undefined, ...MODES].includes(s.mode) && [undefined, 'hints', 'firstTry'].includes(s.goalKind)
@@ -142,5 +176,5 @@
     }));
   }
 
-  window.learningFlow = { defaults, SIMPLE_ITEMS, PROFILES, profileDiff, OPTIONAL, METHODS, MODES, SRL_ASK, LESSON_GOALS, randomProblem, settings, pages, active, hasActivity, targetInPlan, unitInReflect, valid, shuffle, preset };
+  window.learningFlow = { paperCount, defaults, aidLabels, aidForm, readAids, aidPlan, bindAidPlan, SIMPLE_ITEMS, PROFILES, profileDiff, OPTIONAL, METHODS, MODES, SRL_ASK, LESSON_GOALS, randomProblem, settings, pages, active, hasActivity, targetInPlan, unitInReflect, valid, shuffle, preset };
 })();

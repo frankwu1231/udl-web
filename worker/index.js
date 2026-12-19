@@ -3,8 +3,8 @@ const assets = new Map(__ASSET_MAP__);
 const lessonDefaults = __LESSON_DEFAULTS__;
 const shapes = new Set(['rectangle','square','triangle','parallelogram']);
 // 第 19 版新活動：AI 只知道活動名稱、步驟名稱與答錯情形，不知道題目數字
-const actTitles={compare:'比一比，哪個比較大',tile:'用方格鋪滿、數格子',conserve:'剪開再拼，面積不變',estimate:'先估一估，再數整格和半格',perimeter:'周長：沿著邊走一圈',which:'分辨要算面積還是周長',samePerimeter:'周長一樣，面積不一定一樣',inverse:'知道面積，找邊長',arrange:'用固定格數排出不同長方形',composite:'複合圖形切成長方形再加起來',squareMeter:'平方公尺',trapezoid:'梯形：兩片拼成平行四邊形',word:'生活應用題：面積或周長'};
-const perimeterActs=new Set(['perimeter','which','samePerimeter','word']);
+const actTitles={compare:'比一比，哪個比較大',tile:'用方格鋪滿、數格子',conserve:'剪開再拼，面積不變',estimate:'先估一估，再數整格和半格',perimeter:'周長：沿著邊走一圈',which:'分辨要算面積還是周長',samePerimeter:'周長一樣，面積不一定一樣',mixAP:'面積還是周長：混合練習',inverse:'知道面積，找邊長',arrange:'用固定格數排出不同長方形',composite:'複合圖形切成長方形再加起來',squareMeter:'平方公尺',trapezoid:'梯形：兩片拼成平行四邊形',word:'生活應用題：面積或周長'};
+const perimeterActs=new Set(['perimeter','which','samePerimeter','mixAP','word']);
 const modes = new Set(['hint','reflection','teacher']);
 const providers = new Set(['openai','deepseek']);
 const methods = new Set(['mark','self']);
@@ -39,15 +39,15 @@ const whole = (value,max)=>Number.isInteger(value)&&value>=0&&value<=max;
 const safeText = (value,max=80)=>typeof value==='string'&&value.length>0&&value.length<=max;
 const schema={type:'object',properties:{message:{type:'string'}},required:['message'],additionalProperties:false};
 const stepNames=['看題目','點格子或操作圖形','找底或第一個邊長','找高或第二個邊長','列算式','計算並比一比','寫單位'];
-const issueNames={none:'無',target:'選錯要找什麼',count:'格子沒點完或總數不對',relation:'操作後的比較選錯',base:'還沒點底',first:'底或第一個邊長填錯',line:'選錯高的線',height:'選錯高的線',second:'高或第二個邊長填錯',formula:'算式選錯',ab:'算式裡的數字填錯',total:'計算結果不對',verify:'還沒比一比',unit:'單位選錯',final:'答案不對'};
+const issueNames={judge:'面積或周長選錯',unitFirst:'先判斷的單位選錯',none:'無',target:'選錯要找什麼',count:'格子沒點完或總數不對',relation:'操作後的比較選錯',base:'還沒點底',first:'底或第一個邊長填錯',line:'選錯高的線',height:'選錯高的線',second:'高或第二個邊長填錯',formula:'算式選錯',ab:'算式裡的數字填錯',total:'計算結果不對',verify:'還沒比一比',unit:'單位選錯',final:'答案不對'};
 // 第 25 版：每個活動學生實際在做什麼、有哪些工具，AI 的提示不能跳出這些（例如 1-1 沒有三角形、1-2 不用尺量）
-const actTools={compare:'看 A、B 兩個圖形裡的方格，一格一格數，格子多的面積比較大。圖上只有方格，沒有三角形，也不用尺量。',tile:'點長方形裡的空位，放 1 平方公分的小方塊，鋪滿後數一共用了幾塊；也可以按「鋪滿下一排」。不用尺量。',conserve:'把圖形剪開、移動、拼成新圖形，再數格子比較面積。',estimate:'數整格，再數半格，兩個半格算一格。',perimeter:'沿著圖形的邊，一格一格數邊有多長，四條邊加起來。',which:'讀情境，判斷是沿著邊走一圈，還是蓋滿裡面；看關鍵字：圍、繞、沿著是一圈，鋪滿、貼滿、刷滿是蓋滿。',samePerimeter:'用長加寬加長加寬算一圈，用長乘寬或數格子算面積，再比較 A 和 B。',inverse:'已經知道面積和一條邊，想幾乘幾會等於面積。',arrange:'用固定的格子數，排出不同形狀的長方形；轉過來的算同一種。',composite:'沿著虛線切成兩個長方形，每一塊長乘寬，再加起來。',squareMeter:'1 平方公尺是邊長 1 公尺的正方形，大約 4 張課桌併起來；小東西用平方公分，大地方用平方公尺。',trapezoid:'拿一片一樣的梯形，轉過來拼成平行四邊形；上底加下底當作底，乘高，再除以 2。',word:'讀題目，判斷要算面積還是周長，找出長和寬再計算。'};
+const actTools={mixAP:'看題目要圍一圈還是蓋滿。圍一圈就加四邊，蓋滿就長乘寬，最後選單位。',compare:'看 A、B 兩個圖形裡的方格，一格一格數，格子多的面積比較大。圖上只有方格，沒有三角形，也不用尺量。',tile:'點長方形裡的空位，放 1 平方公分的小方塊，鋪滿後數一共用了幾塊；也可以按「鋪滿下一排」。不用尺量。',conserve:'把圖形剪開、移動、拼成新圖形，再數格子比較面積。',estimate:'數整格，再數半格，兩個半格算一格。',perimeter:'沿著圖形的邊，一格一格數邊有多長，四條邊加起來。',which:'讀情境，判斷是沿著邊走一圈，還是蓋滿裡面；看關鍵字：圍、繞、沿著是一圈，鋪滿、貼滿、刷滿是蓋滿。',samePerimeter:'用長加寬加長加寬算一圈，用長乘寬或數格子算面積，再比較 A 和 B。',inverse:'已經知道面積和一條邊，想幾乘幾會等於面積。',arrange:'用固定的格子數，排出不同形狀的長方形；轉過來的算同一種。',composite:'沿著虛線切成兩個長方形，每一塊長乘寬，再加起來。',squareMeter:'1 平方公尺是邊長 1 公尺的正方形，大約 4 張課桌併起來；小東西用平方公分，大地方用平方公尺。',trapezoid:'拿一片一樣的梯形，轉過來拼成平行四邊形；上底加下底當作底，乘高，再除以 2。',word:'讀題目，判斷要算面積還是周長，找出長和寬再計算。'};
 const hintRe=/^[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef0-9A-Za-z +×÷=\-()（）、，。？！：；「」.]{1,60}$/;
 const banned='公式、一致、依據、垂直、全等、周長、對應、驗證、策略、概念、檢核';
 const concepts={rectangle:['辨認面積','逐格標記','每排格數','排數','長乘寬的意義','點數與計算對照','平方公分'],square:['辨認面積','逐格標記','邊長','相鄰等長邊','邊長乘邊長的意義','點數與計算對照','平方公分'],triangle:['辨認面積','兩片全等三角形拼合','底','與底垂直的高','兩片面積與一片面積','拼合結果與計算對照','平方公分'],parallelogram:['辨認面積','沿高剪移、面積不變','底','與底垂直的高','底乘高的意義','剪移後面積對照','平方公分']};
 function validate(body){const act=body&&typeof body==='object'&&Object.hasOwn(actTitles,body.shape);if(act&&!(typeof body.stepTitle==='string'&&/^[\u4e00-\u9fff0-9A-Za-z ，、（）？]{1,16}$/.test(body.stepTitle)))return false;if(!body||typeof body!=='object'||Array.isArray(body)||!modes.has(body.kind)||!(shapes.has(body.shape)||act)||!whole(body.cycle,50)||!whole(body.step,act?7:6)||!methods.has(body.method)||!goals.has(body.goal)||!whole(body.hints,50)||!whole(body.errors,50)||typeof body.incorrect!=='boolean')return false;
 if(Object.hasOwn(body,'operationComplete')&&typeof body.operationComplete!=='boolean'||Object.hasOwn(body,'comparisonOpened')&&typeof body.comparisonOpened!=='boolean')return false;
-if(Object.hasOwn(body,'issue')&&!(act&&/^[a-z][A-Za-z0-9]{0,11}$/.test(body.issue))&&!['none','target','count','relation','base','first','line','height','second','formula','ab','total','verify','unit','final'].includes(body.issue))return false;
+if(Object.hasOwn(body,'issue')&&!(act&&/^[a-z][A-Za-z0-9]{0,11}$/.test(body.issue))&&!['none','judge','unitFirst','target','count','relation','base','first','line','height','second','formula','ab','total','verify','unit','final'].includes(body.issue))return false;
 if(Object.hasOwn(body,'hintLevel')&&!whole(body.hintLevel,3))return false;
 if(Object.hasOwn(body,'stepHints')&&!(Array.isArray(body.stepHints)&&body.stepHints.length<=3&&body.stepHints.every(h=>typeof h==='string'&&hintRe.test(h))))return false;
 if(Object.hasOwn(body,'apiKey')&&!(typeof body.apiKey==='string'&&/^sk-[^\s]{20,400}$/.test(body.apiKey)))return false;
@@ -104,7 +104,7 @@ if(s.breaks!==undefined&&!(Array.isArray(s.breaks)&&s.breaks.length<=6&&s.breaks
 if(s.keep!==undefined&&!(Array.isArray(s.keep)&&s.keep.length<=4&&s.keep.every(v=>[0,1,2,3].includes(v))))return false;
 if(s.labels!==undefined&&!['reveal','always'].includes(s.labels))return false;
 if(s.rate!==undefined&&!['slow','normal'].includes(s.rate))return false;
-for(const k of ['ai','reward','sound','grid','confidence','selfAsk','badges','voice','handsOn','zhuyin','contrast','convert','fading','buddy','buddyVoice','attention','tryFirst','simple','tour','guide','practice'])if(s[k]!==undefined&&typeof s[k]!=='boolean')return false;
+for(const k of ['ai','reward','sound','grid','confidence','selfAsk','badges','voice','handsOn','zhuyin','contrast','convert','fading','buddy','buddyVoice','attention','tryFirst','simple','tour','guide','practice','judgeFirst','demoFirst','modeLadder','autoRead','leastPrompt'])if(s[k]!==undefined&&typeof s[k]!=='boolean')return false;
 if(s.profile!==undefined&&!['mid','ld','general'].includes(s.profile))return false;
 if(s.simpleShow!==undefined&&!(Array.isArray(s.simpleShow)&&s.simpleShow.length<=5&&new Set(s.simpleShow).size===s.simpleShow.length&&s.simpleShow.every(v=>['aids','say','progress','selfAsk','hint'].includes(v))))return false;
 if(s.buddyWait!==undefined&&![30,60,90].includes(s.buddyWait))return false;
@@ -113,7 +113,10 @@ if(s.mode!==undefined&&!['self','together','demo','probe'].includes(s.mode))retu
 if(s.goalKind!==undefined&&!['hints','firstTry'].includes(s.goalKind))return false;
 // 第 23 版：目標詢問頻率、這次做幾題、自訂步驟名稱
 if(s.srlAsk!==undefined&&!['first','every3','always','off'].includes(s.srlAsk))return false;
-if(s.lessonGoal!==undefined&&![0,3,5,8,10].includes(s.lessonGoal))return false;
+if(s.paperLast!==undefined&&![0,1,2].includes(s.paperLast))return false;
+if(s.mixReview!==undefined&&![0,2,3].includes(s.mixReview))return false;
+if(s.calcAid!==undefined&&!['off','times','add'].includes(s.calcAid))return false;
+if(s.lessonGoal!==undefined&&![0,2,3,5,8,10].includes(s.lessonGoal))return false;
 if(s.stepNames!==undefined&&!(s.stepNames&&typeof s.stepNames==='object'&&!Array.isArray(s.stepNames)&&Object.entries(s.stepNames).every(([k,v])=>/^[0-6]$/.test(k)&&typeof v==='string'&&v.trim().length<=12&&!/[<>&"'`]/.test(v))))return false;
 if(s.textSize!==undefined&&!['normal','large','xlarge'].includes(s.textSize))return false;
 if(s.rest!==undefined&&![0,2,3].includes(s.rest))return false;
@@ -258,6 +261,7 @@ const RESEARCH_SHEETS=new Set(['場次','操作紀錄','每題摘要','教師設
 const RECORDS_PER_DAY=20000;
 // 研究紀錄只收已知欄位（白名單）：學生自己打的文字、不認得的欄位都不存。teacher 寫的備註（note、evidence、fix）照收，姓名在前端已先遮蔽。
 const RECORD_KEYS=new Set(('rid sheet time version sessionId teacher student sessionNo classCode phase activity actId cycle step stepTitle event mode studyPhase correct hintLevel action detail '+
+'ladder aid aidUsed askTeacher prompt answerNum answerUnit numCorrect unitCorrect review auto lessonGoal judgeFirst demoFirst modeLadder autoRead leastPrompt paperLast mixReview calcAid '+
 'siteVersion shape shapeKey support response method flow difficulty tutorStage teacherId studentId '+
 'aid answer attempt attentionReminds badges browser buddyAccepted buddyHelp buddyHelpText buddyOffers buddyReact buddyStuck buddyWrong by camFeel camFeelText cameraConsent carriedFrom cause changes checkGoal checked choice completed confidence corrected decision device different dimensions error errors evidence example fadeLevel fallback finding firstTry frame from fullExample fun funText goal goalKind goalMet group hasCamera helped hints idle index issue judgment kind learnerJudgment level levelText maxHintLevel message minutes model monitors mood moodText nextAction nextMethod nextStep note obs on online operation outcome page part presentation promptVersion provider reason result score screen seconds secs selfMet selfReportedCheck skipped source stage start steps streak stuckPressed studentMarked tag tagText teacherHelp text times to value watched where why wrong cue '+
 'studentMarked wroteWords answers favorite hardest again assist engage timing buddyUseful camAccurate assists fix buddy buddyWait buddyVoice attention attentionSec zhuyin textSize contrast video ai fading selfAsk rest simple simpleShow tour guide practice firstActionSecs deadClicks').split(' '));
@@ -266,7 +270,36 @@ const NESTED_KEYS=new Set('w h a b total unit divisor complete correct skipped f
 const LONG_TEXT=new Set(['message','note','evidence','fix','browser']);
 function cleanRecordValue(v,depth,max){if(v===null||typeof v==='boolean')return v;if(typeof v==='number')return Number.isFinite(v)?v:null;if(typeof v==='string')return v.slice(0,depth>1?60:max);if(depth>2)return null;
 if(Array.isArray(v))return v.slice(0,40).map(x=>cleanRecordValue(x,depth+1,60));if(typeof v==='object'){const o={};for(const [k,x] of Object.entries(v).slice(0,40))if(NESTED_KEYS.has(k))o[k]=cleanRecordValue(x,depth+1,60);return o;}return null;}
-function cleanRecordObject(obj,depth){const o={};for(const [k,v] of Object.entries(obj))if(RECORD_KEYS.has(k))o[k]=cleanRecordValue(v,depth,LONG_TEXT.has(k)?500:300);return o;}
+// 第 40 版：只接受教材中的固定題句和數字，不接受姓名、自訂題幹或輸入原文。
+const paperPrompts=[
+  /^(?:正方形邊長 [0-9]+ 公分|長方形(?:菜園)?長 [0-9]+ 公[分尺]、寬 [0-9]+ 公[分尺])，面積是多少？$/,
+  /^每一格是 1 平方公分。這個長方形的面積是多少？（每排 [0-9]+ 格，共 [0-9]+ 排）$/,
+  /^長 [0-9]+ 公分、寬 [0-9]+ 公分的[長正]方形，周長是多少？$/,
+  /^一個[正長]方形的面積是 [0-9]+ 平方公分，(?:邊長|長是 [0-9]+ 公分，寬)是多少？$/,
+  /^這個 L 形的面積是多少？下邊 [0-9]+ 公分、左邊 [0-9]+ 公分、上邊 [0-9]+ 公分、右邊 [0-9]+ 公分。$/,
+  /^[長正]方形(?:桌墊|教室|卡片|菜園|花圃|相框|球場)?的(?:邊長 [0-9]+ 公[尺分]|長 [0-9]+ 公[分尺]、寬 [0-9]+ 公[分尺])，(?:要蓋滿桌面，桌墊的面積是多少|要鋪滿地板，要鋪多大的面積|要貼滿色紙，要用多大的色紙|要種滿青菜，種菜的面積是多少|面積是多少|要圍一圈籬笆，籬笆要多長|要沿邊貼一圈紙條，紙條要多長|沿著邊走一圈，要走多長|要沿邊圍一圈緞帶，緞帶要多長|周長是多少)？$/
+];
+function cleanRecordObject(obj,depth){
+  const o={};
+  for(const [k,v] of Object.entries(obj)){
+    if(!RECORD_KEYS.has(k))continue;
+    if(k==='ladder'&&![1,2,3,4,5].includes(v))continue;
+    if(k==='aid'&&!['add','times','zhuyin','textSize','contrast'].includes(v))continue;
+    if(k==='aidUsed'&&typeof v!=='boolean')continue;
+    if(k==='askTeacher'&&(!Number.isSafeInteger(v)||v<0))continue;
+    if(k==='prompt'&&(typeof v!=='string'||v.length>120||!paperPrompts.some(re=>re.test(v))))continue;
+    if(['judgeFirst','demoFirst','modeLadder','autoRead','leastPrompt'].includes(k)&&!['開','關',true,false].includes(v))continue;
+    if(k==='lessonGoal'&&![0,2,3,5,8,10].includes(v))continue;
+    if(k==='paperLast'&&![0,1,2].includes(v))continue;
+    if(k==='mixReview'&&![0,2,3].includes(v))continue;
+    if(k==='calcAid'&&!['off','times','add'].includes(v))continue;
+    if(k==='answerNum'&&(!Number.isFinite(v)||v<0))continue;
+    if(k==='answerUnit'&&!['cm','cm2','m','m2'].includes(v))continue;
+    if(['numCorrect','unitCorrect','review','auto'].includes(k)&&typeof v!=='boolean')continue;
+    o[k]=cleanRecordValue(v,depth,LONG_TEXT.has(k)?500:300);
+  }
+  return o;
+}
 function cleanRecordRow(r){const o=cleanRecordObject(r,1);if(typeof r.detail==='string'){let d=null;try{d=JSON.parse(r.detail);}catch{}o.detail=d&&typeof d==='object'&&!Array.isArray(d)?JSON.stringify(cleanRecordObject(d,1)):'';}else if(r.detail!==undefined)o.detail='';return o;}
 const researchRole=who=>who.role==='student'||who.role==='test'||who.role==='teacher';
 // 參與教師（T01～T12）與他班級的學生裝置，只能碰自己的學生（代號開頭是自己的教師代號）；主持人與測試工作區不限
@@ -299,11 +332,11 @@ await env.DB.prepare('UPDATE research_sessions SET invalid_reason = ?, invalid_n
 return json({ok:true});}catch{return json({error:'research_storage_unavailable'},503);}}
 
 // 學生個別設定：只存「和班級設定不同」的欄位。欄位與方向依計畫書的歸類表。
-const OVERRIDE_KEYS=['support','mode','methods','video','tryFirst','lessonGoal','flow'];
+const OVERRIDE_KEYS=['support','mode','methods','video','tryFirst','lessonGoal','flow','judgeFirst','demoFirst','modeLadder','autoRead','leastPrompt','paperLast','mixReview','calcAid'];
 const REASONS=new Set(['lowAccuracy','manyHints','accurateButHints','independent','engagement','taskLoad','other']);
 const DECISIONS=new Set(['change','keep','advance','back']);
 // 班級沒設定時的預設值（tryFirst、lessonGoal 在教材預設裡沒有，補上，方向歸類才算得出來）
-const settingBase=()=>({tryFirst:false,lessonGoal:0,...lessonDefaults.rectangle.settings});
+const settingBase=()=>({tryFirst:false,lessonGoal:0,judgeFirst:false,paperLast:0,mixReview:0,demoFirst:false,modeLadder:false,autoRead:false,leastPrompt:false,calcAid:'off',...lessonDefaults.rectangle.settings});
 function validOverride(o){if(!o||typeof o!=='object'||Array.isArray(o)||Object.keys(o).some(k=>!OVERRIDE_KEYS.includes(k)))return false;return validSettings({...lessonDefaults.rectangle.settings,...o});}
 const supportLevel={support:v=>({faded:0,full:1})[v],mode:v=>({self:0,together:1,demo:2})[v],video:v=>({off:0,hint:1,always:2})[v],tryFirst:v=>v===true?0:v===false?1:undefined,methods:v=>Array.isArray(v)?(v.includes('mark')?1:0)+(v.includes('row')?1:0):undefined};
 // 回傳 [方向, 幾級]：increase 增加支持、decrease 減少支持、load 任務負荷、other 其他
@@ -345,7 +378,7 @@ const DEFAULT_RULES={lowAcc:60,highAcc:80,indep:80,minItems:5,upN:3,downN:2,main
 const RULE_LIMITS={lowAcc:[0,100],highAcc:[0,100],indep:[0,100],minItems:[1,20],upN:[1,10],downN:[1,10],maintainN:[1,10],summaryChars:[100,600],stageUp:[0,100],stageDown:[0,100],stageN:[1,10],handsOnN:[1,20],teacherWait:[3,60],tutorChars:[10,40],showAdvice:[0,1]};
 // 第 29 版：實驗參數鎖定。前導試做後主持人按「鎖定」，把模型、提示詞版本、判準門檻與字數上限存成快照。
 // 鎖定期間：判準不能改；AI 的模型或提示詞版本和快照不同時一律改用固定內容（不讓不同的工具混進正式資料）。解鎖要寫理由，留下歷程。
-const SITE_VERSION='v39';
+const SITE_VERSION='v40';
 const PROMPT_VERSIONS=()=>({hint:HINT_PROMPT_VERSION,summary:SUMMARY_PROMPT_VERSION,tutor:TUTOR_PROMPT_VERSION});
 function aiSnapshot(env){const m=modelConfig(env);return {provider:m?.provider||'',model:m?.model||''};}
 async function studyLock(env){try{const row=await env.DB.prepare('SELECT value_json FROM study_config WHERE key = ?').bind('lock').first();return row?JSON.parse(row.value_json):{locked:false,history:[]};}catch{return {locked:false,history:[]};}}

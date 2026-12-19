@@ -21,10 +21,15 @@
   function voice() { try { return window.speech?.voice() || null; } catch { return null; } }
 
   // ---------- 腳本：每一步有幾個畫面，每個畫面一句話和一個動作 ----------
-  function script(type, s, method, ex) {
+  function script(type, s, method, ex, settings = {}) {
     const [a, b] = ex, A = a * b / (type === 'triangle' ? 2 : 1), g = grid(type), opts = C().options;
     const sq = type === 'square';
     const formula = opts(type, 'formula').find(x => x[0] === (type === 'triangle' ? 'half' : 'product'))[1];
+    const first = s === 0 && g && window.areaActs?.util.judgment(type, settings);
+    if (first) return [
+      { say: '蓋滿裡面，算的是面積。', stage: 'figure+chips', chips: first.items.map(x => x[1]), act: async P => { P.pulseFigure(); await P.tapChip(0); } },
+      { say: first.why, stage: 'keep+chips', chips: first.units.map(x => x[1]), act: P => P.tapChip(0) }
+    ];
     if (s === 0) return [
       { say: '先看圖。題目問的是面積。', stage: 'figure+chips', chips: opts(type, 'target').map(x => x[1]), act: async P => { P.pulseFigure(); await P.point('.sd-fig'); } },
       { say: '面積是圖形裡面的大小，所以選這一個。', act: async P => { await P.tapChip(0); } }
@@ -65,12 +70,15 @@
       { say: '就是這一條，它是高。斜的邊不是高。', act: async P => { await P.pickHeight(); } },
       { say: `高是 ${b} 公分，把它填進去。`, stage: 'keep+input', fig: { showBase: true, showHeight: true }, label: '高是幾公分？', act: async P => { await P.figure({ showBase: true, showHeight: true, lines: false }); await P.type(b); } }
     ];
-    if (s === 4) return [
+    // 第 40 版：先看到一排一排的格子，再把連加連到乘法。
+    const rows = g ? [{ say: `一排 ${a} 格，有 ${b} 排，就是 ${b} 個 ${a}，用乘的：${a} × ${b}。`, stage: 'grid', sum: true,
+      act: async P => { for (let r = 0; r < b; r++) await P.markRow(r); } }] : [];
+    if (s === 4) return [...rows,
       { say: g ? '一排有幾格、有幾排，要用乘的。' : type === 'triangle' ? '拼好的是底乘高，一片要再除以二。' : '剪移後變成長方形，用底乘高。', stage: 'chips', chips: opts(type, 'formula').map(x => x[1]), correct: formula, act: async P => { await P.tapChip(opts(type, 'formula').findIndex(x => x[1] === formula)); } },
       { say: '把圖上的兩個長度，填進方格。', stage: 'equation', act: async P => { await P.equation(a, b); } }
     ];
-    if (s === 5) return [
-      { say: type === 'triangle' ? `${a} 乘 ${b} 是 ${a * b}，再除以 2，是 ${A}。` : `${a} 乘 ${b} 是 ${A}。`, stage: 'calc', act: async P => { await P.calc(a, b, type === 'triangle'); } },
+    if (s === 5) return [...rows,
+      { say: g ? `${a} × ${b} = ${A}，一共 ${A} 格，就是 ${A} 平方公分。` : type === 'triangle' ? `${a} 乘 ${b} 是 ${a * b}，再除以 2，是 ${A}。` : `${a} 乘 ${b} 是 ${A}。`, stage: 'calc', act: async P => { await P.calc(a, b, type === 'triangle'); } },
       { say: g ? '和點的格數比一比，一樣，答案沒問題。' : type === 'triangle' ? '答案乘 2，和拼好的圖形一樣，答案沒問題。' : '和移好的長方形比一比，一樣，答案沒問題。', stage: 'keep+chips', chips: opts(type, 'verify').map(x => x[1]), act: async P => { await P.tapChip(0); } }
     ];
     return [{ say: '面積的單位是平方公分。', stage: 'chips', chips: opts(type, 'unit').map(x => x[1]), act: async P => { await P.tapChip(0); } }];
@@ -79,7 +87,7 @@
   // ---------- 播放器 ----------
   function mount(host, cfg) {
     const { type, step, method = 'mark', dims = [0, 0, 0], rate = 'normal', recap = '', onEvent = () => {} } = cfg;
-    const ex = cfg.scenes ? [0, 0, 0] : example(type, dims), scenes = cfg.scenes || script(type, step, method, ex);
+    const ex = cfg.scenes ? [0, 0, 0] : example(type, dims), scenes = cfg.scenes || script(type, step, method, ex, cfg.settings);
     host.innerHTML = `<div class="sd" role="group" aria-label="示範動畫">
       <div class="sd-stage" aria-hidden="true"><div class="sd-body"></div><span class="sd-finger">👆</span></div>
       <p class="sd-caption" aria-live="polite" data-read>按「▶ 播放」，看一看怎麼做。</p>
@@ -96,11 +104,75 @@
     const pause = async ms => { const t = token; await wait(ms); if (t !== token || !host.isConnected) throw STOP; };
     $('.sd-slow').onclick = () => { slow = !slow; $('.sd-slow').setAttribute('aria-pressed', String(slow)); onEvent(slow ? 'slow' : 'normal'); if (playing) play(at); };
 
+    // 第 40 版：用 SVG 的實際座標定位，包含 A、B 圖形各自的平移與縮放。
+    // 第 40 版：大字、特大字用 zoom 放大整個學習區，螢幕上的距離要除以放大倍數。
+    const zoomOf = stage => stage.getBoundingClientRect().width / stage.offsetWidth || 1;
+    function atSide(path, end, ms = 0) {
+      const p = path.getPointAtLength(end ? path.getTotalLength() : 0).matrixTransform(path.getScreenCTM());
+      const stage = $('.sd-stage'), r = stage.getBoundingClientRect(), z = zoomOf(stage);
+      finger.style.transition = ms ? `left ${ms}ms linear, top ${ms}ms linear` : 'none';
+      finger.style.left = ((p.x - r.left) / z - stage.clientLeft - 10) + 'px';
+      finger.style.top = ((p.y - r.top) / z - stage.clientTop - 4) + 'px';
+      finger.classList.add('show');
+    }
+    // 第 40 版：自己會換字幕、發聲的動作，先等這一段的開場句唸完，不切斷前一句。
+    let opening = null;
+    const opened = async t => { await opening; if (!alive(t)) throw STOP; };
     const P = {
+      async sideStart() { atSide($('.sd-pfig .side-top') || $('.sd-pfig .ac-side'), false); await pause(650 * k()); },
+      async traceSides(order, opts = {}) {
+        const root = body.querySelector('.sd-pfig'), group = opts.group ? root.querySelector(opts.group) : root;
+        const terms = [], ms = 600 * k(), t = token;
+        const sum = document.createElement('p');
+        if (opts.sum) { sum.className = 'sd-sum'; root.appendChild(sum); }
+        if (opts.walk || opts.sum) await opened(t);
+        for (const side of order) {
+          const path = group.querySelector('.side-' + side), label = group.querySelector('.len-' + side);
+          atSide(path, false);
+          await pause(100 * k());
+          path.style.setProperty('--trace-time', ms + 'ms');
+          path.classList.add('on'); label.classList.remove('ac-hide');
+          atSide(path, true, ms);
+          terms.push(parseInt(label.textContent, 10));
+          const direction = { top: '上面', right: '右邊', bottom: '下面', left: '左邊' }[side];
+          if (opts.sum) sum.textContent = (opts.name || '') + terms.join(' + ') + (terms.length === order.length ? ' = ' + terms.reduce((a, b) => a + b) : '');
+          const line = opts.walk ? direction + ' ' + label.textContent : opts.sum ? sum.textContent : '';
+          if (line) $('.sd-caption').textContent = line;
+          await Promise.all([pause(ms + 250 * k()), line && speak(line, t)]);
+          if (!alive(t)) throw STOP;
+          if (opts.walk) $('.sd-ans .subtle').textContent = `已經走了 ${terms.length}／4 條邊。`;
+        }
+        if (opts.walk) $('.sd-caption').textContent = $('.sd-ans .subtle').textContent;
+      },
+      async chooseOption(index = 0) {
+        const el = P.els('.sd-ans .choice:last-of-type button')[index];
+        await P.tap(el); el.setAttribute('aria-pressed', 'true'); await pause(350 * k());
+      },
+      async fillAnswer(i, value) {
+        const el = P.els('.sd-ans input')[i];
+        await P.tap(el);
+        for (const digit of String(value)) { el.value += digit; await pause(220 * k()); }
+        el.classList.add('sd-filled');
+      },
+      async lightRows(sel, w, h, name) {
+        const cells = P.els('.sd-pfig ' + sel), t = token;
+        const line = `${name ? name + '：' : ''}一排 ${w} 格，有 ${h} 排。`;
+        await opened(t);
+        $('.sd-caption').textContent = line;
+        const voiceDone = speak(line, t);
+        for (let i = 0; i < h; i++) {
+          await P.point(cells[i * w]);
+          cells.slice(i * w, (i + 1) * w).forEach(c => c.classList.add('ac-row-lit'));
+          await pause(450 * k());
+        }
+        await voiceDone;
+        if (!alive(t)) throw STOP;
+      },
       async point(sel, f = 1) {
         const el = typeof sel === 'string' ? body.querySelector(sel) : sel; if (!el) return;
-        const r = el.getBoundingClientRect(), s = $('.sd-stage').getBoundingClientRect();
-        finger.style.left = (r.left - s.left + r.width / 2 - 10) + 'px'; finger.style.top = (r.top - s.top + r.height / 2 - 4) + 'px';
+        finger.style.transition = body.querySelector('.side-top') ? 'none' : '';
+        const r = el.getBoundingClientRect(), s = $('.sd-stage').getBoundingClientRect(), z = zoomOf($('.sd-stage'));
+        finger.style.left = ((r.left - s.left + r.width / 2) / z - 10) + 'px'; finger.style.top = ((r.top - s.top + r.height / 2) / z - 4) + 'px';
         finger.classList.add('show'); await pause(650 * f * k());
       },
       async tap(el) { await P.point(el); finger.classList.add('tap'); await pause(260 * k()); finger.classList.remove('tap'); },
@@ -121,21 +193,21 @@
       // 第 23 版：指向一整塊（例如圖形 A 的所有格子），並讓那一塊亮起來，不會指在兩塊中間
       async pointGroup(sel) {
         const list = P.els(sel); if (!list.length) return;
-        const rs = list.map(e => e.getBoundingClientRect()), s = $('.sd-stage').getBoundingClientRect();
+        const rs = list.map(e => e.getBoundingClientRect()), s = $('.sd-stage').getBoundingClientRect(), z = zoomOf($('.sd-stage'));
         const l = Math.min(...rs.map(r => r.left)), t = Math.min(...rs.map(r => r.top)), r = Math.max(...rs.map(r => r.right)), b = Math.max(...rs.map(r => r.bottom));
         body.querySelectorAll('.sd-focus').forEach(e => e.classList.remove('sd-focus')); list.forEach(e => e.classList.add('sd-focus'));
-        finger.style.left = ((l + r) / 2 - s.left - 10) + 'px'; finger.style.top = ((t + b) / 2 - s.top - 4) + 'px';
+        finger.style.left = (((l + r) / 2 - s.left) / z - 10) + 'px'; finger.style.top = (((t + b) / 2 - s.top) / z - 4) + 'px';
         finger.classList.add('show'); await pause(900 * k());
       },
       async pointAll(sel) { for (const el of body.querySelectorAll(sel)) await P.tap(el); },
       // 第 25 版：一個一個數到最後（不再只數到 4），每數一個就在旁邊標上數字；多的時候數快一點
       async countAll(sel) {
-        const list = P.els(sel), st = $('.sd-stage').getBoundingClientRect(), fast = list.length > 12;
+        const list = P.els(sel), st = $('.sd-stage').getBoundingClientRect(), z = zoomOf($('.sd-stage')), fast = list.length > 12;
         body.querySelectorAll('.sd-num').forEach(e => e.remove()); body.classList.add('sd-counting');
         for (let i = 0; i < list.length; i++) {
           const el = list[i]; await P.point(el, fast ? 0.45 : 0.7);
           const r = el.getBoundingClientRect(), n = document.createElement('span');
-          n.className = 'sd-num'; n.textContent = i + 1; n.style.left = (r.left - st.left + r.width / 2) + 'px'; n.style.top = (r.top - st.top + r.height / 2) + 'px';
+          n.className = 'sd-num'; n.textContent = i + 1; n.style.left = (r.left - st.left + r.width / 2) / z + 'px'; n.style.top = (r.top - st.top + r.height / 2) / z + 'px';
           body.appendChild(n); $('.sd-caption').dataset.count = i + 1;
         }
         await pause(500 * k());
@@ -157,9 +229,11 @@
       return `<div class="sd-fig sd-grid" style="--cols:${a}">${Array.from({ length: a * b }, (_, i) => `<span class="sd-cell ${edge === 'row' && i < a || edge === 'col' && i % a === 0 ? 'edge' : ''}"></span>`).join('')}</div>`;
     }
     function render(scene) {
+      finger.style.transition = ''; finger.classList.remove('tap');
       body.classList.remove('sd-counting');
       if (scene.html) {   // 新活動：直接放入示範畫面（拿掉 id 與互動屬性，避免和真的作答區混在一起）
         body.innerHTML = typeof scene.html === 'function' ? scene.html() : scene.html;
+        if (scene.demoBlank && body.querySelector('.side-top')) body.querySelectorAll('.ac-len').forEach(el => el.classList.add('ac-hide'));
         body.querySelectorAll('[id]').forEach(e => e.removeAttribute('id'));
         body.querySelectorAll('*').forEach(e => [...e.attributes].filter(a => a.name.startsWith('data-')).forEach(a => e.removeAttribute(a.name)));
         body.querySelectorAll('input').forEach(i => { i.readOnly = true; i.tabIndex = -1; if (i.value) i.classList.add('sd-filled'); });
@@ -176,13 +250,13 @@
         if (st === 'calc') body.insertAdjacentHTML('beforeend', '<p class="sd-calc"></p>');
       } else if (scene.fig) { figOpts = { ...figOpts, ...scene.fig }; drawFigure(); }
       body.querySelectorAll('.sd-chips,.sd-input').forEach(e => e.remove());
-      if (st.includes('chips') && scene.chips) body.insertAdjacentHTML('beforeend', `<div class="sd-chips">${scene.chips.map(c => `<span class="sd-chip">${c}</span>`).join('')}</div>`);
+      if (st.includes('chips') && scene.chips) body.insertAdjacentHTML('beforeend', `<div class="sd-chips">${scene.chips.map(c => `<span class="sd-chip">${window.areaActs?.util.unitLabel(type, c) ?? c}</span>`).join('')}</div>`);
       if (st.includes('input')) body.insertAdjacentHTML('beforeend', `<p class="sd-input">${scene.label || ''} <b></b></p>`);
     }
     function speak(text, t) {
       return new Promise(resolve => {
         const fallback = () => setTimeout(resolve, Math.max(1600, text.length * 230) * k());
-        if (!('speechSynthesis' in window)) return fallback();
+        if (!('speechSynthesis' in window) || (cfg.settings?.autoRead && window.areaActs?.pkgOf(type)?.id === 'area' && !voice())) return fallback();
         try {
           speechSynthesis.cancel();
           const u = new SpeechSynthesisUtterance(window.speech ? window.speech.fix(text) : text); u.lang = 'zh-TW'; u.rate = slow ? 0.6 : 0.9; const v = voice(); if (v) u.voice = v;
@@ -204,7 +278,7 @@
         at = i; const sc = scenes[i]; render(sc);
         const sayText = typeof sc.say === 'function' ? sc.say() : sc.say;
         $('.sd-caption').textContent = sayText; $('.sd-count').textContent = `第 ${i + 1}／${scenes.length} 段`;
-        try { await Promise.all([speak(sayText, t), (async () => { await pause(250); await sc.act(P); })()]); } catch (e) { if (e !== STOP) throw e; return; }
+        try { opening = speak(sayText, t); await Promise.all([opening, (async () => { await pause(250); await sc.act(P); })()]); } catch (e) { if (e !== STOP) throw e; return; }
         if (!alive(t)) return;
         await wait(slow ? 1400 : 450);
       }

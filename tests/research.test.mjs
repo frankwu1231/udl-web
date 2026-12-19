@@ -122,3 +122,19 @@ test('試用紀錄：超過 1000 列、超過 26 欄也寫得進去；快取過�
   assert.equal(obs.length, 2, '只寫一次');
   assert.equal(obs[1][obs[0].indexOf('實際行為')], "' \t=1+1");
 });
+
+test('第 40 版：每題摘要保留舊欄位，新欄位另外寫在最後', () => {
+  // 兩種舊表：三欄都沒有；只有「請老師次數」
+  for (const missing of [3, 2]) {
+  const { book, api, post } = load(); api.setup();
+  const rows = book.sheets.get('每題摘要').rows;
+  assert.deepEqual(rows[0].splice(-missing), ['請老師次數', '重做同一題', '只看示範或例題'].slice(-missing));
+  const old = Array(rows[0].length).fill(''); old[0] = 'old'; old[rows[0].indexOf('其他')] = '舊備註'; rows.push(old);
+  post({ key: 'field-2026', rows: [row('每題摘要', { deadClicks: 3, askTeacher: 2, again: '是', watched: '否', extra: 'test' })] });
+  const [header, previous, data] = rows;
+  const at = header.indexOf('請老師次數');
+  assert.equal(at, header.indexOf('其他') + 1); assert.equal(previous[at - 1], '舊備註');
+  assert.equal(data[at - 2], 3); assert.equal(JSON.parse(data[at - 1]).extra, 'test'); assert.deepEqual(data.slice(at, at + 3), [2, '是', '否']);
+  assert.deepEqual(header.slice(at), ['請老師次數', '重做同一題', '只看示範或例題']);
+  }
+});

@@ -38,8 +38,15 @@ html.contrast .map-link,html.contrast .map-back{border-color:#000;background:#ff
 .ac-len{font-size:22px;font-weight:bold;fill:#0b7a43;paint-order:stroke;stroke:#fff;stroke-width:5px}
 .ac-hit{cursor:pointer}
 .ac-hit:hover{opacity:.85}
-.ac-pulse{animation:ac-pulse 1.1s ease-in-out infinite}
+.ac-unit-hint .ac-svg rect,.ac-pulse{animation:ac-pulse 1.1s ease-in-out infinite}
 @keyframes ac-pulse{50%{fill:#fff2b3}}
+/* 第 40 版：周長只強調邊，底下留淡格線。 */
+.mix-cell:not(.ac-per-in):not(.ac-row-lit){fill:transparent}
+.ac-per-in{fill:#fbfdff;stroke:#bac9dd;stroke-width:1}
+.ac-len.ac-hide{opacity:0}
+.sd-pfig .ac-side.on[pathLength]{animation:ac-trace var(--trace-time,.6s) linear}
+@keyframes ac-trace{from{stroke-dasharray:0 1}to{stroke-dasharray:1 0}}
+.sd-pfig .ac-row-lit{fill:#ffcf54;stroke:#875100}
 .ac-side{stroke:#7d93b5;stroke-width:4;fill:none}
 .ac-side.on{stroke:#0b7a43;stroke-width:7}
 .ac-side-hit{stroke:transparent;stroke-width:34;fill:none;cursor:pointer}
@@ -54,7 +61,7 @@ html.contrast .map-link,html.contrast .map-back{border-color:#000;background:#ff
 .sd-plugin{width:100%}.sd-plugin .sd-pfig{max-width:420px;margin:auto}.sd-plugin .sd-ans{margin-top:6px}
 .sd-plugin .choice button{min-height:40px;padding:6px 10px;font-size:16px}.sd-plugin .field input{font-size:18px;padding:4px 8px}
 .sd-plugin input.sd-filled{border-color:#207449;background:#e5f4ed}
-@media(prefers-reduced-motion:reduce){.ac-pulse,.ac-pulse-line{animation:none}}
+@media(prefers-reduced-motion:reduce){.ac-unit-hint .ac-svg rect,.ac-pulse,.ac-pulse-line{animation:none}}
 @media(max-width:600px){.map-cards{grid-template-columns:1fr}.ac-pair{grid-template-columns:1fr}}
 html.contrast .map-card{border-color:#000}html.contrast .ac-outline{stroke:#000}
 .ac-big{font-size:22px;font-weight:bold;text-align:center}
