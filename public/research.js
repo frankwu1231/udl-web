@@ -160,8 +160,14 @@
     if (r.event === '小幫手' && r.action === '鏡頭打不開') tech('鏡頭', r.error || '鏡頭打不開');
     // 學生自己寫的話（studentWords）只留在這台電腦給老師看，不上傳
     const { time, shape, shapeKey, actId, cycle, activity, stepTitle, event, mode, studyPhase, teacherId, studentId, sessionId, studentWords, ...rest } = r;
+    // 第 40 版：獨立作答只傳教材產生的題目、數值與單位代碼，不帶輸入原文或反思。
+    if (event === '獨立作答') {
+      const { prompt, answerNum, answerUnit, numCorrect, unitCorrect, secs, review } = r;
+      enqueue('操作紀錄', { ...base, detail: JSON.stringify({ prompt, answerNum, answerUnit, numCorrect, unitCorrect, secs, review }) });
+      flush(); return;
+    }
     enqueue('操作紀錄', { ...base, correct: r.correct === undefined ? '' : r.correct ? '是' : '否', hintLevel: r.hintLevel ?? '', action: r.action || '', detail: JSON.stringify(rest).slice(0, 1500) });
-    if (r.event === '整題完成') { summary(r); const ctx = { cycle: r.cycle, shape: r.shape, shapeKey: r.shapeKey, actId: r.actId, sessionId: who.sessionId }; setTimeout(() => askMood(ctx), 600); flush(); }
+    if (r.event === '整題完成') { summary(r); const ctx = { cycle: r.cycle, shape: r.shape, shapeKey: r.shapeKey, actId: r.actId, mode: r.mode, sessionId: who.sessionId }; setTimeout(() => askMood(ctx), 600); flush(); }
   }
   // 每題摘要：這一題裡小方、專心提醒、老師幫忙各幾次
   function summary(r) {
@@ -176,7 +182,7 @@
   function settingsRow() {
     const s = api.settings(), act = api.activity();
     if (!act.id) return;
-    const pick = ['mode', 'support', 'flow', 'difficulty', 'buddy', 'buddyWait', 'buddyVoice', 'attention', 'attentionSec', 'zhuyin', 'textSize', 'contrast', 'video', 'ai', 'fading', 'selfAsk', 'rest', 'simple', 'simpleShow', 'tour', 'guide', 'practice', 'judgeFirst', 'demoFirst', 'modeLadder', 'autoRead', 'leastPrompt', 'paperLast', 'mixReview', 'calcAid'];
+    const pick = ['mode', 'support', 'flow', 'difficulty', 'buddy', 'buddyWait', 'buddyVoice', 'attention', 'attentionSec', 'zhuyin', 'textSize', 'contrast', 'video', 'ai', 'fading', 'selfAsk', 'rest', 'simple', 'simpleShow', 'tour', 'guide', 'practice', 'lessonGoal', 'judgeFirst', 'demoFirst', 'modeLadder', 'autoRead', 'leastPrompt', 'paperLast', 'mixReview', 'calcAid'];
     const snap = Object.fromEntries(pick.map(k => [k, s[k]])), key = act.id + JSON.stringify(snap);
     if (key === lastActivity) return; lastActivity = key;
     enqueue('教師設定', { activity: act.name, actId: act.id, ...Object.fromEntries(pick.map(k => [k, typeof snap[k] === 'boolean' ? (snap[k] ? '開' : '關') : snap[k] ?? ''])), cameraConsent: who.camera ? '是' : '否' });
@@ -371,9 +377,9 @@
   // ctx：完成那一題的題號與活動（心情晚一點才問，那時題號已經換了）；有其他視窗開著就等一下再問，最多等 30 秒
   function askMood(ctx, tries = 0) {
     if (!on() || who.sessionId !== ctx.sessionId) return;
-    if (document.querySelector('dialog[open]')) { if (tries < 20) setTimeout(() => askMood(ctx, tries + 1), 1500); return; }
+    if (api.independent?.() || document.querySelector('dialog[open]')) { if (tries < 20) setTimeout(() => askMood(ctx, tries + 1), 1500); return; }
     const d = dialog('researchMood', `<h2 data-say>這一題，你覺得怎麼樣？</h2><div class="moods">${MOODS.map(([v, e, t]) => `<button type="button" data-mood="${v}"><span aria-hidden="true">${e}</span>${t}</button>`).join('')}</div><button type="button" id="researchMoodSkip" class="skip">跳過</button>`);
-    d.querySelectorAll('[data-mood]').forEach(b => b.onclick = () => { const m = MOODS.find(x => x[0] === b.dataset.mood); api.log('學生心情', { activity: 7, cycle: ctx.cycle, shape: ctx.shape, shapeKey: ctx.shapeKey, actId: ctx.actId, mood: m[0], moodText: m[1] + ' ' + m[2] }); d.close(); toast('謝謝你！'); });
+    d.querySelectorAll('[data-mood]').forEach(b => b.onclick = () => { const m = MOODS.find(x => x[0] === b.dataset.mood); api.log('學生心情', { activity: 7, cycle: ctx.cycle, shape: ctx.shape, shapeKey: ctx.shapeKey, actId: ctx.actId, mode: ctx.mode, mood: m[0], moodText: m[1] + ' ' + m[2] }); d.close(); toast('謝謝你！'); });
     $('researchMoodSkip').onclick = () => d.close();
   }
   // ---------- 第 37 版：試用後的學生問卷 ----------

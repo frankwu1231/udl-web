@@ -86,6 +86,11 @@
     return gridSVG({ cols: w, rows: h, cells, outline: `M0 0H${w * U40}V${h * U40}H0Z`, lines: !!opts.lines, aria: `${w} 公分、${h} 公分的長方形` }) + (opts.legend ? '<p class="figure-note" data-read data-say>一塊小方塊：邊長 1 公分，面積 1 平方公分。</p>' : '');
   }
   A.register('tile', {
+    paper({ size }) {
+      const [w, h] = size;
+      return U.paperTask(`每一格是 1 平方公分。這個長方形的面積是多少？（每排 ${w} 格，共 ${h} 排）`,
+        gridSVG({ cols: w, rows: h, aria: `每排 ${w} 格，共 ${h} 排` }), w * h, 'cm2');
+    },
     methods: [['mark', '✋ 一塊一塊鋪'], ['self', '🧠 先想一排要幾塊']],
     makeProblem(level, i) { const s = pick(TILE[level] || TILE.standard, i); return { size: s, prompt: '用 1 平方公分的小方塊，把長方形鋪滿。面積是多少？' }; },
     planFigure: ctx => tileFig(ctx, { legend: true }),
@@ -248,6 +253,10 @@
   }
   const perimeter = p => 2 * (p.size[0] + p.size[1]);
   A.register('perimeter', {
+    paper({ size }) {
+      const [w, h] = size;
+      return U.paperTask(`長 ${w} 公分、寬 ${h} 公分的${w === h ? '正方形' : '長方形'}，周長是多少？`, U.paperRect(w, h), 2 * (w + h), 'cm');
+    },
     methods: genericMethods,
     makeProblem(level, i) { const s = pick(PER[level] || PER.standard, i); return { size: s, prompt: `這個${s[0] === s[1] ? '正方形' : '長方形'}的周長是多少公分？` }; },
     planFigure: ctx => perFig(ctx, { all: true }),
@@ -339,6 +348,9 @@
   };
   const mixIntro = (D, ex) => ex.problem.kind === 'per' ? D.sideStart() : D.point('.mix-cell');
   A.register('mixAP', {
+    paper(p) {
+      return U.paperTask(p.prompt, U.paperRect(...p.size, p.scale), p.answer, p.unit);
+    },
     methods: genericMethods, draft: true,
     makeProblem(level, i, random = Math.random, opt = {}) {
       const seq = opt.done ?? i, order = opt.order || ['area', 'per', 'per', 'area'], kind = opt.kind || pick(order, seq);

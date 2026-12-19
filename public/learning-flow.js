@@ -73,7 +73,7 @@
     general: { name: '一般練習', note: '標準難度、需要時才看提示、顯示進度和提示鍵，每 3 題問一次目標。', settings: { difficulty: 'standard', support: 'faded', video: 'hint', tryFirst: true, srlAsk: 'every3', confidence: true, selfAsk: true, zhuyin: false, textSize: 'normal', buddy: true, buddyWait: 60, buddyVoice: false, simple: true, simpleShow: ['progress', 'hint'], guide: false, practice: true, tour: true, rest: 0, lessonGoal: 0, ...aidDefaults } }
   };
   const profileDiff = (s, id) => { const p = PROFILES[id]; return p ? Object.keys(p.settings).filter(k => JSON.stringify(s[k] ?? defaults[k]) !== JSON.stringify(p.settings[k])) : []; };
-  const SRL_ASK = ['first', 'every3', 'always', 'off'], LESSON_GOALS = [0, 3, 5, 8, 10];
+  const SRL_ASK = ['first', 'every3', 'always', 'off'], LESSON_GOALS = [0, 2, 3, 5, 8, 10];
   const validNames = n => n === undefined || (!!n && typeof n === 'object' && !Array.isArray(n) && Object.entries(n).every(([k, v]) => /^[0-6]$/.test(k) && typeof v === 'string' && v.trim().length <= 12 && !/[<>&"'`]/.test(v)));
   const METHODS = ['mark', 'row', 'self'];
   const MODES = ['self', 'together', 'demo', 'probe'];

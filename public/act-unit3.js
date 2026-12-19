@@ -24,6 +24,9 @@
   }
   const invTotal = ctx => ctx.problem.square ? (ctx.state.n || 1) ** 2 : ctx.problem.a * (ctx.state.n || 1);
   A.register('inverse', {
+    paper(p) {
+      return U.paperTask(p.prompt.replace('幾公分', '多少'), U.paperRect(p.a, p.b, 'cm', p.square ? 'both' : 'side'), p.b, 'cm');
+    },
     methods: genericMethods,
     makeProblem(level, i) { const [area, a] = pick(INV[level] || INV.standard, i); const square = a === 0; const side = square ? Math.round(Math.sqrt(area)) : area / a; return { area, a: square ? side : a, b: side, square, prompt: square ? `一個正方形的面積是 ${area} 平方公分，邊長是幾公分？` : `一個長方形的面積是 ${area} 平方公分，長是 ${a} 公分，寬是幾公分？` }; },
     planFigure: ctx => `<p class="ac-big" data-read data-say>面積 ${ctx.problem.area} 平方公分 ${ctx.problem.square ? '的正方形' : `，長 ${ctx.problem.a} 公分`}</p>`,
@@ -145,7 +148,7 @@
     if (opts.choices) extra += Object.entries(lines).map(([k, d], i) => `<path d="${d}" class="ac-cut${ctx.answers.cut === k ? ' on' : ''}"/><path d="${d}" class="ac-side-hit" data-cut="${k}" role="button" aria-label="第 ${i + 1} 條線"/><text x="${k === 'v' ? (W - cw) * u + 8 : k === 'h' ? 12 : (W - cw) * u / 2 + 14}" y="${k === 'v' ? (ch + (H - ch) / 2) * u : k === 'h' ? ch * u - 8 : H * u / 2}" class="ac-tag">${'①②③'[i]}</text>`).join('');
     else if (cut) extra += `<path d="${lines[cut]}" class="ac-cut on"/>`;
     const outline = `M0 0H${(W - cw) * u}V${ch * u}H${W * u}V${H * u}H0Z`;
-    return gridSVG({ cols: W, rows: H, cells, lines: gridOn, outline, extra, pad: 70, aria: `L 形圖形：下邊 ${W} 公分，左邊 ${H} 公分，上邊 ${W - cw} 公分，右邊 ${H - ch} 公分` });
+    return gridSVG({ cols: W, rows: H, cells: opts.paper ? [] : cells, lines: opts.paper ? false : gridOn, outline, extra, pad: 70, padX: opts.paper ? 100 : 70, aria: `L 形圖形：下邊 ${W} 公分，左邊 ${H} 公分，上邊 ${W - cw} 公分，右邊 ${H - ch} 公分` });
   }
   function pieceStep(n) {
     const ids = ['l' + n, 'w' + n, 'a' + n];
@@ -163,6 +166,11 @@
       say: ex => { const [x, y] = pieces(ex.problem, ex.answers.cut || 'v')[n]; return `這一塊是 ${x} 乘 ${y}，等於 ${x * y}。`; } };
   }
   A.register('composite', {
+    paper(p) {
+      const { W, H, cw, ch } = p;
+      return U.paperTask(`這個 L 形的面積是多少？下邊 ${W} 公分、左邊 ${H} 公分、上邊 ${W-cw} 公分、右邊 ${H-ch} 公分。`,
+        compFig({ problem: p }, { paper: true }), W * H - cw * ch, 'cm2');
+    },
     methods: genericMethods,
     makeProblem(level, i) { const [W, H, cw, ch] = pick(CMP[level] || CMP.standard, i); return { W, H, cw, ch, prompt: '這個圖形的面積是多少平方公分？先切成兩個長方形，再加起來。' }; },
     planFigure: ctx => compFig(ctx, {}),
@@ -209,6 +217,10 @@
       solve: ctx => ctx.problem.items.forEach((it, i) => { ctx.answers['u' + i] = it[2]; }), say: ex => ex.problem.items.map(it => `${it[1]}用${it[2] === 'm2' ? '平方公尺' : '平方公分'}`).join('，') + '。' };
   }
   A.register('squareMeter', {
+    paper(p) {
+      const [w, h] = p.calc;
+      return U.paperTask(`長方形菜園長 ${w} 公尺、寬 ${h} 公尺，面積是多少？`, U.paperRect(w, h, 'm'), w * h, 'm2');
+    },
     methods: [['mark', '✋ 先想像 4 張課桌併起來'], ['self', '🧠 先自己想，需要時看提示']],
     makeProblem(level, i, random = Math.random) { const items = U.shuffle(ITEMS, random); const pickd = [items.find(x => x[2] === 'cm2'), items.find(x => x[2] === 'm2'), items.filter(x => x[2] === 'cm2')[1] || items[2]]; return { items: U.shuffle(pickd, random), est: pick(EST, i), calc: pick(CALC[level] || CALC.standard, i), prompt: '認識「平方公尺」：比平方公分大很多的面積單位。' }; },
     planFigure: () => `<div class="ac-m2"><div class="ac-m2-sq" role="img" aria-label="邊長 1 公尺的正方形"><span>1 平方公尺</span></div><p data-read data-say>邊長 1 公尺（100 公分）的正方形，大約是 4 張課桌併起來。</p>${desks()}</div>`,

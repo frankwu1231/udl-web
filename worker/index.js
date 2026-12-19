@@ -116,7 +116,7 @@ if(s.srlAsk!==undefined&&!['first','every3','always','off'].includes(s.srlAsk))r
 if(s.paperLast!==undefined&&![0,1,2].includes(s.paperLast))return false;
 if(s.mixReview!==undefined&&![0,2,3].includes(s.mixReview))return false;
 if(s.calcAid!==undefined&&!['off','times','add'].includes(s.calcAid))return false;
-if(s.lessonGoal!==undefined&&![0,3,5,8,10].includes(s.lessonGoal))return false;
+if(s.lessonGoal!==undefined&&![0,2,3,5,8,10].includes(s.lessonGoal))return false;
 if(s.stepNames!==undefined&&!(s.stepNames&&typeof s.stepNames==='object'&&!Array.isArray(s.stepNames)&&Object.entries(s.stepNames).every(([k,v])=>/^[0-6]$/.test(k)&&typeof v==='string'&&v.trim().length<=12&&!/[<>&"'`]/.test(v))))return false;
 if(s.textSize!==undefined&&!['normal','large','xlarge'].includes(s.textSize))return false;
 if(s.rest!==undefined&&![0,2,3].includes(s.rest))return false;
@@ -261,6 +261,7 @@ const RESEARCH_SHEETS=new Set(['場次','操作紀錄','每題摘要','教師設
 const RECORDS_PER_DAY=20000;
 // 研究紀錄只收已知欄位（白名單）：學生自己打的文字、不認得的欄位都不存。teacher 寫的備註（note、evidence、fix）照收，姓名在前端已先遮蔽。
 const RECORD_KEYS=new Set(('rid sheet time version sessionId teacher student sessionNo classCode phase activity actId cycle step stepTitle event mode studyPhase correct hintLevel action detail '+
+'prompt answerNum answerUnit numCorrect unitCorrect review auto lessonGoal judgeFirst demoFirst modeLadder autoRead leastPrompt paperLast mixReview calcAid '+
 'siteVersion shape shapeKey support response method flow difficulty tutorStage teacherId studentId '+
 'aid answer attempt attentionReminds badges browser buddyAccepted buddyHelp buddyHelpText buddyOffers buddyReact buddyStuck buddyWrong by camFeel camFeelText cameraConsent carriedFrom cause changes checkGoal checked choice completed confidence corrected decision device different dimensions error errors evidence example fadeLevel fallback finding firstTry frame from fullExample fun funText goal goalKind goalMet group hasCamera helped hints idle index issue judgment kind learnerJudgment level levelText maxHintLevel message minutes model monitors mood moodText nextAction nextMethod nextStep note obs on online operation outcome page part presentation promptVersion provider reason result score screen seconds secs selfMet selfReportedCheck skipped source stage start steps streak stuckPressed studentMarked tag tagText teacherHelp text times to value watched where why wrong cue '+
 'studentMarked wroteWords answers favorite hardest again assist engage timing buddyUseful camAccurate assists fix buddy buddyWait buddyVoice attention attentionSec zhuyin textSize contrast video ai fading selfAsk rest simple simpleShow tour guide practice firstActionSecs deadClicks').split(' '));
@@ -269,7 +270,32 @@ const NESTED_KEYS=new Set('w h a b total unit divisor complete correct skipped f
 const LONG_TEXT=new Set(['message','note','evidence','fix','browser']);
 function cleanRecordValue(v,depth,max){if(v===null||typeof v==='boolean')return v;if(typeof v==='number')return Number.isFinite(v)?v:null;if(typeof v==='string')return v.slice(0,depth>1?60:max);if(depth>2)return null;
 if(Array.isArray(v))return v.slice(0,40).map(x=>cleanRecordValue(x,depth+1,60));if(typeof v==='object'){const o={};for(const [k,x] of Object.entries(v).slice(0,40))if(NESTED_KEYS.has(k))o[k]=cleanRecordValue(x,depth+1,60);return o;}return null;}
-function cleanRecordObject(obj,depth){const o={};for(const [k,v] of Object.entries(obj))if(RECORD_KEYS.has(k))o[k]=cleanRecordValue(v,depth,LONG_TEXT.has(k)?500:300);return o;}
+// 第 40 版：只接受教材中的固定題句和數字，不接受姓名、自訂題幹或輸入原文。
+const paperPrompts=[
+  /^(?:正方形邊長 [0-9]+ 公分|長方形(?:菜園)?長 [0-9]+ 公[分尺]、寬 [0-9]+ 公[分尺])，面積是多少？$/,
+  /^每一格是 1 平方公分。這個長方形的面積是多少？（每排 [0-9]+ 格，共 [0-9]+ 排）$/,
+  /^長 [0-9]+ 公分、寬 [0-9]+ 公分的[長正]方形，周長是多少？$/,
+  /^一個[正長]方形的面積是 [0-9]+ 平方公分，(?:邊長|長是 [0-9]+ 公分，寬)是多少？$/,
+  /^這個 L 形的面積是多少？下邊 [0-9]+ 公分、左邊 [0-9]+ 公分、上邊 [0-9]+ 公分、右邊 [0-9]+ 公分。$/,
+  /^[長正]方形(?:桌墊|教室|卡片|菜園|花圃|相框|球場)?的(?:邊長 [0-9]+ 公[尺分]|長 [0-9]+ 公[分尺]、寬 [0-9]+ 公[分尺])，(?:要蓋滿桌面，桌墊的面積是多少|要鋪滿地板，要鋪多大的面積|要貼滿色紙，要用多大的色紙|要種滿青菜，種菜的面積是多少|面積是多少|要圍一圈籬笆，籬笆要多長|要沿邊貼一圈紙條，紙條要多長|沿著邊走一圈，要走多長|要沿邊圍一圈緞帶，緞帶要多長|周長是多少)？$/
+];
+function cleanRecordObject(obj,depth){
+  const o={};
+  for(const [k,v] of Object.entries(obj)){
+    if(!RECORD_KEYS.has(k))continue;
+    if(k==='prompt'&&(typeof v!=='string'||v.length>120||!paperPrompts.some(re=>re.test(v))))continue;
+    if(['judgeFirst','demoFirst','modeLadder','autoRead','leastPrompt'].includes(k)&&!['開','關',true,false].includes(v))continue;
+    if(k==='lessonGoal'&&![0,2,3,5,8,10].includes(v))continue;
+    if(k==='paperLast'&&![0,1,2].includes(v))continue;
+    if(k==='mixReview'&&![0,2,3].includes(v))continue;
+    if(k==='calcAid'&&!['off','times','add'].includes(v))continue;
+    if(k==='answerNum'&&(!Number.isFinite(v)||v<0))continue;
+    if(k==='answerUnit'&&!['cm','cm2','m','m2'].includes(v))continue;
+    if(['numCorrect','unitCorrect','review','auto'].includes(k)&&typeof v!=='boolean')continue;
+    o[k]=cleanRecordValue(v,depth,LONG_TEXT.has(k)?500:300);
+  }
+  return o;
+}
 function cleanRecordRow(r){const o=cleanRecordObject(r,1);if(typeof r.detail==='string'){let d=null;try{d=JSON.parse(r.detail);}catch{}o.detail=d&&typeof d==='object'&&!Array.isArray(d)?JSON.stringify(cleanRecordObject(d,1)):'';}else if(r.detail!==undefined)o.detail='';return o;}
 const researchRole=who=>who.role==='student'||who.role==='test'||who.role==='teacher';
 // 參與教師（T01～T12）與他班級的學生裝置，只能碰自己的學生（代號開頭是自己的教師代號）；主持人與測試工作區不限

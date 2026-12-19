@@ -353,6 +353,13 @@ test('第 26 版：研究紀錄存進網站資料庫、開始本節、學生個�
   assert.deepEqual(changes.map(c=>c.direction).sort(),['advance','decrease','increase','load','maintain']);
   assert.ok(changes.every(c=>c.student==='T05-S01'&&c.act==='rectangle'&&c.sessionNo===2&&c.actor==='T05'));
   assert.equal(changes.find(c=>c.direction==='decrease').note,'連續兩節都自己完成');
+  // 第 40 版：獨立作答欄位、示範旗標可保存，偽裝成題目、單位或數字的姓名不能保存。
+  const paper={prompt:'正方形邊長 4 公分，面積是多少？',answerNum:16,answerUnit:'cm',numCorrect:true,unitCorrect:false,review:true,secs:8};
+  const pair=[paper,{auto:true,prompt:'虛構姓名甲',answerNum:'虛構姓名甲',answerUnit:'虛構姓名甲',review:'虛構姓名甲'}];
+  const rows40=pair.map((d,i)=>({...row,rid:'abc123-v40-'+i,event:i?'看示範影片':'獨立作答',detail:JSON.stringify({...d,studentWords:'虛構姓名甲'})}));
+  assert.equal((await call('/api/records',{method:'POST',cookie:sc,body:{rows:rows40}})).status,200);
+  const saved40=(await call('/api/teacher/research?student=T05-S01',{cookie:t5})).data.events;
+  assert.deepEqual(rows40.map(r=>JSON.parse(saved40.find(e=>e.rid===r.rid).detail)),[paper,{auto:true}]);
 });
 
 test('第 26 版第二階段：研究階段、標準化情境探試、應有方向（教師看不到）、跨節 AI 摘要',async()=>{

@@ -116,6 +116,18 @@
       solve: a => { a[key] = per ? border : area; a.unitFirst = unit; } };
   }
 
+  // 第 40 版：紙本題只標已知的長度，未知邊不放進圖形或朗讀文字。
+  function paperRect(w, h, scale = 'cm', unknown = '') {
+    const label = scale === 'm' ? '公尺' : '公分';
+    const top = unknown === 'both' ? '？' : w + ' ' + label, side = unknown ? '？' : h + ' ' + label;
+    return gridSVG({ cols: w, rows: h, lines: false, padX: 100, pad: 44, outline: `M0 0H${40*w}V${40*h}H0Z`,
+      extra: `<text class="ac-len" x="${20*w}" y="-12" text-anchor="middle">${top}</text><text class="ac-len" x="${40*w+8}" y="${20*h+6}">${side}</text>`,
+      aria: `上邊 ${top}，右邊 ${side}` });
+  }
+  function paperTask(prompt, figure, answer, unit) {
+    return { prompt, figure, answer, unit, units: unit.startsWith('cm') ? ['cm', 'cm2'] : ['m', 'm2'] };
+  }
+
   function register(id, plugin) {
     if (judgePlugins.includes(id)) {
       const st = plugin.steps[0], get = ctx => judgment(id, ctx.settings);
@@ -134,5 +146,5 @@
 
   window.areaActs = { get UNITS() { return P.units; }, get LIST() { return P.activities; }, get PATHS() { return P.paths; }, get pkg() { return P; }, packages: PKGS, use, pkgOf,
     plugins, available, register, demoScenes, get: id => plugins[id] || null, info: id => allActs().find(a => a.id === id) || null,
-    util: { judgment, esc, pick, shuffle, rectCells, key, gridSVG, outlineOf, bounds, num, fieldHtml } };
+    util: { paperRect, paperTask, judgment, esc, pick, shuffle, rectCells, key, gridSVG, outlineOf, bounds, num, fieldHtml } };
 })();

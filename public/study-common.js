@@ -32,7 +32,7 @@
       <fieldset><legend>可用方法（越上面越具體）</legend>${['mark', 'row', 'self'].map(v => `<label class="check"><input type="checkbox" data-method="${v}"${m.includes(v) ? ' checked' : ''}> ${VALUE.methods[v]}</label>`).join('')}</fieldset>
       <label>示範影片出現的時機<select data-set="video">${opt('video', ['always', 'hint', 'off'])}</select></label>
       <label class="check"><input type="checkbox" data-set="tryFirst"${s.tryFirst ? ' checked' : ''}> 先試一次再看下一層提示</label>
-      <label>這次做幾題<select data-set="lessonGoal">${[0, 3, 5, 8, 10].map(n => `<option value="${n}"${Number(s.lessonGoal || 0) === n ? ' selected' : ''}>${n ? n + ' 題' : '不限'}</option>`).join('')}</select></label>
+      <label>這次做幾題<select data-set="lessonGoal">${[0, 2, 3, 5, 8, 10].map(n => `<option value="${n}"${Number(s.lessonGoal || 0) === n ? ' selected' : ''}>${n ? n + ' 題' : '不限'}</option>`).join('')}</select></label>
       ${Object.entries(aids).map(([k, label]) => {
         const list = { paperLast: [0, 1, 2], mixReview: [0, 2, 3], calcAid: ['off', 'times', 'add'] }[k];
         return list ? `<label>${label}<select data-set="${k}">${list.map(v => `<option value="${v}"${s[k] === v ? ' selected' : ''}>${value(k, v)}</option>`).join('')}</select></label>` : `<label class="check"><input type="checkbox" data-set="${k}"${s[k] ? ' checked' : ''}> ${label}</label>`;
@@ -70,6 +70,11 @@
     const obs = window.areaObs;
     const lines = cycles.map(c => {
       const list = ops.filter(r => r.cycle === c), done = list.find(r => r.event === '整題完成'), steps = new Map();
+      const paper = list.find(r => r.event === '獨立作答');
+      if (paper) {
+        const d = detail(paper);
+        return `<tr><td>${esc(c)}</td><td>${d.review ? '複習題' : '自己挑戰題'}</td><td>—</td><td>獨立作答</td><td>數字${d.numCorrect ? '對' : '錯'}、單位${d.unitCorrect ? '對' : '錯'}</td></tr>`;
+      }
       for (const r of list) if (r.event === '步驟檢核') { const s = steps.get(r.step) || []; s.push(r); steps.set(r.step, s); }
       const marks = [...steps.entries()].sort((a, b) => a[0] - b[0]).map(([s, l]) => { const first = l[0], ok = first.correct === '是' || first.correct === true; return `<span class="mark ${ok ? 'ok' : 'no'}" title="第 ${s} 步${ok ? '：第一次就對' : '：' + (obs ? obs.label(detail(first).obs) : '答錯')}">${ok ? '✓' : '✗'}</span>`; }).join('');
       const errs = list.filter(r => r.event === '步驟檢核' && !(r.correct === '是' || r.correct === true)).map(r => obs ? obs.label(detail(r).obs) : '答錯');
