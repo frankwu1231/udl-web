@@ -3666,7 +3666,10 @@ test('第 40 版第 2 輪：三種字級的示範手指都沿著邊走', { skip:
 });
 
 test('第 40 版第 2 輪：第一步答案不會蓋掉學習目標；影片自己按播放後拿掉提示', { skip: skip || !distReady }, async () => {
-  const p = await act('arMat', { mode: 'demo', buddy: false, fading: false, modeLadder: false }), { page } = p;
+  // publish() 只改已經有的活動設定；空的資料庫要先建立 arMat，這項測試單獨跑才會套用。
+  await setup(); const seed = await browser.newPage(); await seed.goto(base + '/teacher.html');
+  assert.equal(await seed.evaluate(async () => { const r = await (await fetch('/api/teacher/lessons')).json(), c = r.draft || r.published; c.activities = c.activities || {}; c.activities.arMat = c.activities.arMat || { settings: learningFlow.settings({}) }; return (await fetch('/api/teacher/lessons', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'draft', config: c }) })).status; }), 200); await seed.close();
+  const p = await act('arMat', { mode: 'demo', buddy: false }), { page } = p;
   for (let j = 0; j < 5; j++) { await page.click('#demo' + j); await p.next(); }
   assert.equal(await page.$('[data-choice="selfMet"]'), null, '不限目標就不問有沒有達到');
   await finish40(p); const done = (await read40(page)).find(r => r.event === '整題完成'); assert.equal(done.goal, 'any'); assert.equal(done.goalMet, true);
