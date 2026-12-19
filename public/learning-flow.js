@@ -18,9 +18,9 @@
   // paper：這個活動有沒有自己挑戰題。bc：學生在研究 BC 階段（小老師取代分階段）。
   function aidPlan(goal, { paperLast = 0, mixReview = 0, modeLadder = false }, { paper = true, bc = false, teacherPage = false } = {}) {
     const note = teacherPage && modeLadder && paperLast && paper ? '研究 BC 階段由小老師取代分階段，自己挑戰會照設定的題數。' : '';
+    if (!goal || !(paperLast || mixReview)) return '';   // 老師兩項都沒選才不說明
     if (!paper) paperLast = 0;
     if (bc) modeLadder = false;
-    if (!goal || !(paperLast || mixReview)) return '';
     const normal = goal - paperCount(goal, { paperLast, modeLadder }), review = Math.min(mixReview, Math.floor(normal / 2));
     const missing = !normal ? (bc ? '沒有一般題，學生不會練到小老師' : '沒有一般題可以練習') : modeLadder && normal < 3 ? (normal < 2 ? '學生不會練到「一起做」和「自己做」' : '學生不會練到「自己做」') : '';
     const tips = [missing, mixReview && !review && '一般題不到 2 題，不會出現複習題'].filter(Boolean);

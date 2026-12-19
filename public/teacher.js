@@ -297,7 +297,7 @@
       <label>這次做幾題<select id="lessonGoal">${F.LESSON_GOALS.map(n => `<option value="${n}">${n ? n + ' 題（畫面顯示「第幾／' + n + ' 題」，做完提醒休息）' : '不限'}</option>`).join('')}</select></label>
       <h3>面積自學設定</h3>
       ${F.aidForm(s)}
-      <label>休息提醒<select id="rest"><option value="0">不提醒（學生仍可自己按「休息一下」）</option><option value="2">每做 2 題提醒休息 1 分鐘</option><option value="3">每做 3 題提醒休息 1 分鐘</option></select></label>
+      <label>休息提醒<select id="rest"><option value="0">不提醒（學生仍可自己按「休息一下」）</option><option value="2">每做 2 題提醒休息 1 分鐘（重做也算）</option><option value="3">每做 3 題提醒休息 1 分鐘（重做也算）</option></select></label>
 
       <h2>可以選的方法</h2>
       <fieldset id="methods"><legend>學生在「你想先怎麼做？」可以選哪些（至少留一個）</legend>

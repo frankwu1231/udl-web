@@ -37,7 +37,7 @@
   const mode = () => separate() ? 'self' : (ladder() && ['demo', 'together'][stageIndex]) || settings.mode || 'self';
   const supportsPaper = id => ['rectangle', 'square'].includes(id) || !!ACT.get(id)?.paper;
   const paperCount = () => supportsPaper(type) ? F.paperCount(settings.lessonGoal, { paperLast: settings.paperLast, modeLadder: ladder() }) : 0;
-  const scheduled = () => guided() && settings.lessonGoal > 0 && ((supportsPaper(type) && settings.paperLast > 0) || settings.mixReview > 0);   // 挑戰題全讓給示範、一起做時，題數也用同一種算法
+  const scheduled = () => guided() && settings.lessonGoal > 0 && (ladder() || (supportsPaper(type) && settings.paperLast > 0) || settings.mixReview > 0);   // 挑戰題全讓給示範、一起做時，題數也用同一種算法
   const extended = () => guided() && (scheduled() || settings.modeLadder || settings.demoFirst || settings.leastPrompt || settings.calcAid !== 'off');
   const unitNames = { cm: '公分', cm2: '平方公分', m: '公尺', m2: '平方公尺' };
   function paperTask({ id, problem }) {
@@ -361,7 +361,7 @@
   const goalSet = () => C.goals[settings.goalKind === 'firstTry' ? 'firstTry' : 'hints'];
   // 第 23 版：目標和把握不用每題都問（老師反映學生做久了會亂選）。從紀錄找這個活動上一次的目標，換學生時跟著清掉
   const goalRecords = () => records.filter(r => r.event === '整題定標' && (r.actId || r.shapeKey) === type && r.mode !== 'probe');
-  const lastGoal = () => { const r = goalRecords().reverse().find(x => x.goal && x.goal !== 'any'); return r ? r.goal : ''; };
+  const lastGoal = () => { const r = goalRecords().reverse().find(x => x.goal && x.goal !== 'any' && goalSet().items.some(i => i[0] === x.goal)); return r ? r.goal : ''; };   // 老師換了目標種類，舊目標不能沿用，要重新問
   function askGoal() {
     if (settings.srlAsk === 'always') return true;
     if (settings.srlAsk === 'off') return false;
@@ -1384,7 +1384,10 @@
     if (inReflect && isWorked(6)) workStep(6);
     if (inReflect && isWorked(6)) setTimeout(lockWorked);
     const list = records.filter(r => r.cycle === cycle && r.event === '步驟檢核' && !r.correct);
-    const stages = [...new Set(list.map(r => titles()[r.activity - 1]).filter(Boolean))];
+    // 第 40 版：答錯後自己改對的，才說「現在會了」；最後由老師做完的，說是老師示範
+    const fixed = a => records.filter(x => x.cycle === cycle && x.event === '步驟檢核' && x.activity === a).at(-1)?.correct;
+    const names = ok => [...new Set(list.filter(r => !!fixed(r.activity) === ok).map(r => titles()[r.activity - 1]).filter(Boolean))];
+    const stages = names(true), helpedStages = names(false);
     const unitDone = !inReflect || checked.has(6);
     const r = result(), probe = mode() === 'probe';
     const goalItem = goalSet().items.find(x => x[0] === r.goal);
@@ -1397,7 +1400,7 @@
       ${r.goal === 'any' ? `<p data-read data-say>${resultLine(r)} 你做完了！</p>` : `${choice('selfMet', '你覺得，有沒有達到目標？', C.selfMet, true)}
       ${judged ? `<p class="result-line ${r.met ? 'met' : 'not-met'}" data-read data-say>${resultLine(r)} ${r.met ? '✅ 達到目標了！' : '❌ 這次還沒達到。'}${accurate ? '你自己判斷得很準！' : '我們一起看一下結果。'}</p>` : ''}
       ${judged && !r.met ? `${choice('cause', '想一想，可能是什麼原因？', C.causes)}${answers.cause ? `<p class="notice" data-read data-say>${C.causeTip[answers.cause]}</p>` : ''}` : ''}`}</div>`;
-    const positive = r.watched ? (workedSet ? '你看完了一整題例題！' : '你看完老師的示範了！') : stages.length ? `你在「${stages.join('」「')}」多練習了幾次，現在會了！` : r.shown ? '你自己做的步驟，每一步都一次就答對！' : '這題每一步都一次就答對！';
+    const positive = r.watched ? (workedSet ? '你看完了一整題例題！' : '你看完老師的示範了！') : stages.length || helpedStages.length ? (stages.length ? `你在「${stages.join('」「')}」多練習了幾次，現在會了！` : '') + (helpedStages.length ? `「${helpedStages.join('」「')}」看過老師怎麼做了，下次自己試試看。` : '') : r.shown ? '你自己做的步驟，每一步都一次就答對！' : '這題每一步都一次就答對！';
     const hintWords = r.hints ? (r.goal === 'g0' ? `你用了 ${r.hints} 個提示。` : `你用了 ${r.hints} 個提示幫自己，很會找幫忙！`) : '你沒有用提示。';
     shell(unitDone ? '完成了！' : '最後一步：寫單位', `${inReflect && !unitDone ? task(6) : (P() ? `<div class="done-banner"><p data-read data-say>${esc(P().done(ctx()))}</p><p class="chant" data-read data-say>${esc(P().chant)}</p><p data-read data-say>${esc(P().transfer)}</p></div>`
         : `<div class="done-banner"><p data-read data-say>面積是 ${esc(answers.total)} 平方公分。</p><p class="chant" data-read data-say>${C.chant[type]}</p><p data-read data-say>${C.transfer[type]}</p></div>`)}
@@ -1646,7 +1649,7 @@
 
   // 第 25 版：學生打的字若以 = + - @ 開頭，Excel 會當成公式；前面加 ' 讓它只是文字（純數字如 -3 不動）
   const csvCell = v => { const t = String(v ?? ''); return /^[=+\-@\t\r]/.test(t) && !/^-?\d+(\.\d+)?$/.test(t) ? "'" + t : t; };
-  const CSV_HEAD = ['時間', '圖形', '第幾題', '步驟', '事件', '是否答對', '錯在哪裡', '提示層級', '學生的選擇或內容', '支持程度', '回應方式', '解題流程', '難度', '教學階段', '研究階段', '目標', '把握', '是否達標', '自己判斷', '本題提示數', '一次答對步數', '作答秒數', '得到的章', '單元', '活動編號', '課綱代碼', '第一次動作秒數', '無效點擊次數', '活動代碼', '題目', '作答數字', '作答單位', '數字答對', '單位答對', '複習題', '自動播放', '協助層級', '計算輔助', '使用計算輔助', '請老師次數'];
+  const CSV_HEAD = ['時間', '圖形', '第幾題', '步驟', '事件', '是否答對', '錯在哪裡', '提示層級', '學生的選擇或內容', '支持程度', '回應方式', '解題流程', '難度', '教學階段', '研究階段', '目標', '把握', '是否達標', '自己判斷', '本題提示數', '一次答對步數', '作答秒數', '得到的章', '單元', '活動編號', '課綱代碼', '第一次動作秒數', '無效點擊次數', '活動代碼', '題目', '作答數字', '作答單位', '數字答對', '單位答對', '複習題', '自動播放', '協助層級', '計算輔助', '使用計算輔助', '請老師次數', '重做同一題', '只看示範或例題'];
   const issueName = { judge: '面積或周長', unitFirst: '先判斷單位', target: '要找什麼', count: '數格子', relation: '操作後比較', base: '點底', first: '底／第一邊', line: '選高的線', second: '高／第二邊', formula: '選算式', ab: '算式數字', total: '計算', verify: '比一比', unit: '單位', none: '' };
   function exportData() {
     const flowName = { seven: '7 步', three: '3 步', custom: '自訂' };
@@ -1661,7 +1664,7 @@
       r.event === '整題完成' ? r.hints ?? '' : '', r.firstTry ?? '', r.secs ?? '', (r.badges || []).map(b => C.badges[b][1]).join('、'),
       ...(() => { const a = ACT && ACT.info(r.actId || r.shapeKey); const u = a && ACT.UNITS.find(x => x.id === a.unit); return a ? [u ? u.title : '', a.no, a.code] : ['', '', '']; })(), r.firstActionSecs ?? '', r.deadClicks ?? '',
       r.actId || '', r.prompt ?? '', r.answerNum ?? '', r.answerUnit ?? '', ...[r.numCorrect, r.unitCorrect, r.review, r.auto].map(x => x === undefined ? '' : x ? '是' : '否'),
-      r.ladder ?? '', r.event === '計算輔助' ? r.aid : '', r.aidUsed === undefined ? '' : r.aidUsed ? '是' : '否', r.event === '整題完成' ? r.askTeacher ?? '' : '']);
+      r.ladder ?? '', r.event === '計算輔助' ? r.aid : '', r.aidUsed === undefined ? '' : r.aidUsed ? '是' : '否', r.event === '整題完成' ? r.askTeacher ?? '' : '', ...(r.event === '整題完成' ? [r.again, r.watched].map(x => x ? '是' : '否') : ['', ''])]);
     const csv = '﻿' + [CSV_HEAD, ...rows].map(row => row.map(v => '"' + csvCell(v).replaceAll('"', '""') + '"').join(',')).join('\r\n');
     const name = `area-record_${new Date().toISOString().slice(0, 10)}_${String(Date.now()).slice(-4)}.csv`;   // 英數檔名：中文檔名在部分瀏覽器會變成沒有副檔名的 download
     const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })), a = document.createElement('a');

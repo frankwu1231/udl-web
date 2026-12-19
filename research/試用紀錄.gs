@@ -39,7 +39,7 @@ const SURVEY_ITEMS = ['字看得清楚', '唸給我聽有幫助', '注音有幫�
 // 第 40 版：先保留原表的「其他」，新欄位一律接在它後面。
 function recordColumns(name) {
   const cols = SHEETS[name].concat([[null, OTHER]]);
-  if (name === '每題摘要') cols.push(['askTeacher', '請老師次數']);
+  if (name === '每題摘要') cols.push(['askTeacher', '請老師次數'], ['again', '重做同一題'], ['watched', '只看示範或例題']);
   return cols;
 }
 function setup() {
@@ -54,8 +54,9 @@ function header(book, name, titles) {
   if (titles.length && sh.getLastRow() === 0) { room(sh, 1, titles.length); sh.getRange(1, 1, 1, titles.length).setValues([titles]).setFontWeight('bold'); sh.setFrozenRows(1); }
   else if (name === '每題摘要' && titles.length) {
     room(sh, 1, titles.length);
-    const [old, next] = sh.getRange(1, titles.length - 1, 1, 2).getValues()[0];
-    if (old === OTHER && !next) sh.getRange(1, titles.length).setValues([[titles[titles.length - 1]]]).setFontWeight('bold');
+    // 「其他」後面缺哪幾欄就補哪幾欄；前面的標題和舊資料都不動
+    const from = titles.indexOf(OTHER), now = sh.getRange(1, from + 1, 1, titles.length - from).getValues()[0];
+    if (now[0] === OTHER) titles.slice(from).forEach((t, i) => { if (!now[i]) sh.getRange(1, from + 1 + i).setValues([[t]]).setFontWeight('bold'); });
   }
   return sh;
 }

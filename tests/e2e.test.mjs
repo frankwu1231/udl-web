@@ -233,7 +233,7 @@ test('教師觀察：摘要表與 CSV（中文欄位、英數檔名、學生選�
   // 第 40 版：原先 28 欄逐欄固定，新欄位只能追加在最後。
   const head = csv.replace(/^\uFEFF/, '').split('\r\n')[0].slice(1, -1).split('","');
   assert.deepEqual(head, ['時間', '圖形', '第幾題', '步驟', '事件', '是否答對', '錯在哪裡', '提示層級', '學生的選擇或內容', '支持程度', '回應方式', '解題流程', '難度', '教學階段', '研究階段', '目標', '把握', '是否達標', '自己判斷', '本題提示數', '一次答對步數', '作答秒數', '得到的章', '單元', '活動編號', '課綱代碼', '第一次動作秒數', '無效點擊次數',
-    '活動代碼', '題目', '作答數字', '作答單位', '數字答對', '單位答對', '複習題', '自動播放', '協助層級', '計算輔助', '使用計算輔助', '請老師次數']);
+    '活動代碼', '題目', '作答數字', '作答單位', '數字答對', '單位答對', '複習題', '自動播放', '協助層級', '計算輔助', '使用計算輔助', '請老師次數', '重做同一題', '只看示範或例題']);
   const cells = csv.split('\r\n').find(line => line.includes('"步驟檢核"')).slice(1, -1).split('","');
   assert.equal(cells.length, head.length);
   assert.deepEqual(cells.slice(24,29), ['3-1','S-4-3、R-4-3','','','rectangle']);
@@ -3680,4 +3680,44 @@ test('第 40 版第 2 輪：第一步答案不會蓋掉學習目標；影片自�
   await v.evaluate(() => { window.areaVideoSrc = async () => 'data:video/mp4;base64,AAAA'; HTMLMediaElement.prototype.play = () => Promise.reject(new DOMException('blocked', 'NotAllowedError')); Object.defineProperty(HTMLMediaElement.prototype, 'src', { configurable: true, set() {}, get() { return ''; } }); });
   await q.start(); await v.waitForSelector('.video-blocked'); await v.$eval('.teacher-video video', e => e.dispatchEvent(new Event('play')));
   assert.equal(await v.$('.video-blocked'), null); await v.context().close();
+});
+
+// ---------- 第 40 版第 3 輪複測修正 ----------
+test('第 40 版第 3 輪：只開分階段時重做不會提前做完；CSV 分得出重做和只看示範', { skip: skip || !distReady }, async () => {
+  for (const [shape, extra] of [['mixAP', { paperLast: 0 }], ['compare', { paperLast: 2 }]]) {
+    const p = await student(shape, { lessonGoal: 2, mixReview: 0, modeLadder: true, buddy: false, fading: false, ...extra }), { page } = p;
+    const showAll = async () => { while (await page.$('#next')) { if (await page.$('[id^="demo"]')) await page.click('[id^="demo"]'); await p.next(); } };
+    await p.start();
+    for (let i = 0; i < 2; i++) { await showAll(); await retry40(p); assert.equal(await page.$('#restDialog[open], #lessonSummary'), null, shape + ' 重做不算做完 2 題'); assert.ok(await page.$('.mode-demo')); await p.start(); }
+    await showAll(); await finish40(p); assert.ok(await page.$('.mode-together'), shape + ' 下一題才一起做');
+    if (shape === 'mixAP') {
+      await page.click('#teacher');
+      const [d] = await Promise.all([page.waitForEvent('download'), page.click('#export')]);
+      const rows = fs.readFileSync(await d.path(), 'utf8').split('\r\n').map(l => l.replace(/^\uFEFF/, '').slice(1, -1).split('","'));
+      assert.deepEqual(rows.filter(r => r[4] === '整題完成').map(r => r.slice(-2)), [['是', '是'], ['是', '是'], ['否', '是']]);
+      assert.deepEqual(rows.find(r => r[4] === '看示範').slice(-2), ['', '']);
+    }
+    assert.deepEqual(p.errors, []); await page.context().close();
+  }
+});
+
+test('第 40 版第 3 輪：換目標種類要重新問；答錯後由老師做完，不說現在會了；沒有挑戰題的說明不消失', { skip: skip || !distReady }, async () => {
+  const p = await student('mixAP', { goalKind: 'hints', srlAsk: 'first', lessonGoal: 3, modeLadder: true, judgeFirst: true, buddy: false, fading: false }), { page } = p;
+  await p.start('mark', 'g0');
+  const right = await page.evaluate(() => JSON.parse(sessionStorage.getItem('area-records-v16')).length);
+  assert.ok(right > 0);
+  await page.click('.activity [data-choice] >> nth=0'); await p.check();
+  if (await page.$eval('#next', b => !b.disabled && !b.getAttribute('aria-disabled')).catch(() => false) && await page.evaluate(() => JSON.parse(sessionStorage.getItem('area-records-v16')).some(r => r.event === '步驟檢核' && r.correct))) { await page.click('.activity [data-choice] >> nth=1'); await p.check(); }
+  const missed = await page.evaluate(() => JSON.parse(sessionStorage.getItem('area-records-v16')).some(r => r.event === '步驟檢核' && !r.correct));
+  while (await page.$('#next')) { if (await page.$('[id^="demo"]')) await page.click('[id^="demo"]'); await p.next(); }
+  const text = await page.$eval('#app', e => { const c = e.cloneNode(true); c.querySelectorAll('rt,.say').forEach(x => x.remove()); return c.textContent; });
+  if (missed) { assert.match(text, /看過老師怎麼做了，下次自己試試看/); assert.doesNotMatch(text, /現在會了/); }
+  await page.evaluate(() => sessionStorage.removeItem('area-draft-v28'));
+  await publish({ goalKind: 'firstTry', srlAsk: 'first', modeLadder: false, buddy: false, fading: false });
+  await page.goto(base + '/portal.html'); await page.goto(base + '/seven.html?shape=mixAP'); await page.waitForSelector('#start');
+  assert.ok(await page.$('[data-choice="goal"][data-value="all"]'), '目標種類換了，要重新問');
+  await page.context().close(); assert.ok(missed, '有測到答錯的情形');
+  const t = await browser.newPage(); await t.goto(base + '/teacher.html'); await t.waitForSelector('#aidPlan', { state: 'attached' });
+  const plan = await t.evaluate(() => [learningFlow.aidPlan(3, { paperLast: 2, mixReview: 0, modeLadder: true }, { paper: false }), learningFlow.aidPlan(3, { paperLast: 0, mixReview: 0, modeLadder: true }, { paper: false })]);
+  assert.match(plan[0], /這個活動沒有自己挑戰題。這次 3 題：一般題 3 題、自己挑戰 0 題/); assert.equal(plan[1], ''); await t.close();
 });
