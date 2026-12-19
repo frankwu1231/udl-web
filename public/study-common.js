@@ -6,8 +6,10 @@
   const REASONS = [['lowAccuracy', '答對率偏低'], ['manyHints', '提示用得多'], ['accurateButHints', '答對率高，但還靠提示'], ['independent', '已能獨立完成'], ['engagement', '情緒或專注'], ['taskLoad', '題量或流程負荷'], ['other', '其他']];
   const REASON = Object.fromEntries(REASONS);
   const PHASE = { baseline: '基線期', intervention: '介入期', followup: '追蹤期', A: 'A 基線', B: 'B 介入', BC: 'BC 介入＋小老師小方', maintain: '維持期' };
-  const FIELD = { support: '提示', mode: '教學階段', methods: '可用方法', video: '示範影片時機', tryFirst: '先試一次', lessonGoal: '題數', flow: '解題流程', to: '活動' };
+  const aids = { judgeFirst: '先判斷面積或周長與單位', demoFirst: '第一次進入每一步先播示範', modeLadder: '第 1 題老師示範、第 2 題一起做，之後依教學階段練習', autoRead: '自動朗讀每一步的題目', leastPrompt: '我卡住了：依序給提示、看示範、請老師', paperLast: '最後幾題自己挑戰', mixReview: '插入前面單元的複習題', calcAid: '計算輔助' };
+  const FIELD = { ...aids, support: '提示', mode: '教學階段', methods: '可用方法', video: '示範影片時機', tryFirst: '先試一次', lessonGoal: '題數', flow: '解題流程', to: '活動' };
   const VALUE = {
+    calcAid: { off: '關閉', times: '九九表', add: '連加條' },
     support: { full: '完整引導', faded: '減少提示' },
     mode: { demo: '老師示範', together: '一起做', self: '自己做' },
     video: { always: '一開始就可以看', hint: '看完提示後才可以看', off: '不提供' },
@@ -15,9 +17,9 @@
     methods: { mark: '逐格點數', row: '一排一排累加', self: '自己想' }
   };
   const SAVE_ERR = { one_step_only: '減少支持一次只能調一級（例如只關掉一種方法，或示範只晚一步）。', no_change: '設定沒有改變。若要維持，請按「維持原設定」。', wrong_session: '這一節已經存過了，請重新整理頁面。', invalid_input: '還沒選主要理由，或設定不完整。', summary_off: '這個階段沒有 AI 摘要。' };
-  const value = (k, v) => k === 'methods' ? (v || []).map(x => VALUE.methods[x] || x).join('、') || '（無）' : k === 'tryFirst' ? (v ? '開' : '關') : k === 'lessonGoal' ? (v ? v + ' 題' : '不限') : k === 'to' ? actName(v) : (VALUE[k] && VALUE[k][v]) || String(v ?? '');
+  const value = (k, v) => k === 'methods' ? (v || []).map(x => VALUE.methods[x] || x).join('、') || '（無）' : ['paperLast', 'mixReview'].includes(k) ? (v ? v + ' 題' : '關閉') : k === 'tryFirst' || typeof v === 'boolean' ? (v ? '開' : '關') : k === 'lessonGoal' ? (v ? v + ' 題' : '不限') : k === 'to' ? actName(v) : (VALUE[k] && VALUE[k][v]) || String(v ?? '');
   const SHOW = ['mode', 'support', 'methods', 'video', 'tryFirst', 'lessonGoal', 'flow'];
-  const settingsText = s => SHOW.map(k => `${FIELD[k]}：${value(k, s[k])}`).join('｜');
+  const settingsText = s => [...SHOW, ...Object.keys(aids).filter(k => s[k] !== undefined)].map(k => `${FIELD[k]}：${value(k, s[k])}`).join('｜');
   const actName = id => { const a = window.areaActs && window.areaActs.info(id); return a ? `${a.no} ${a.title}` : id || ''; };
 
   // 支持設定的表單：欄位與學生頁「教師觀察」相同（越上面越具體）
@@ -31,12 +33,16 @@
       <label>示範影片出現的時機<select data-set="video">${opt('video', ['always', 'hint', 'off'])}</select></label>
       <label class="check"><input type="checkbox" data-set="tryFirst"${s.tryFirst ? ' checked' : ''}> 先試一次再看下一層提示</label>
       <label>這次做幾題<select data-set="lessonGoal">${[0, 3, 5, 8, 10].map(n => `<option value="${n}"${Number(s.lessonGoal || 0) === n ? ' selected' : ''}>${n ? n + ' 題' : '不限'}</option>`).join('')}</select></label>
+      ${Object.entries(aids).map(([k, label]) => {
+        const list = { paperLast: [0, 1, 2], mixReview: [0, 2, 3], calcAid: ['off', 'times', 'add'] }[k];
+        return list ? `<label>${label}<select data-set="${k}">${list.map(v => `<option value="${v}"${s[k] === v ? ' selected' : ''}>${value(k, v)}</option>`).join('')}</select></label>` : `<label class="check"><input type="checkbox" data-set="${k}"${s[k] ? ' checked' : ''}> ${label}</label>`;
+      }).join('')}
       <label>解題流程<select data-set="flow">${opt('flow', ['seven', 'three'])}</select></label></div>`;
   }
   // 只回傳和原本不一樣的欄位
   function readSettings(box, s) {
     const out = {};
-    box.querySelectorAll('[data-set]').forEach(el => { const k = el.dataset.set, v = el.type === 'checkbox' ? el.checked : k === 'lessonGoal' ? Number(el.value) : el.value; if (JSON.stringify(v) !== JSON.stringify(k === 'tryFirst' ? !!s[k] : k === 'lessonGoal' ? Number(s[k] || 0) : s[k])) out[k] = v; });
+    box.querySelectorAll('[data-set]').forEach(el => { const k = el.dataset.set, v = el.type === 'checkbox' ? el.checked : ['lessonGoal', 'paperLast', 'mixReview'].includes(k) ? Number(el.value) : el.value; if (JSON.stringify(v) !== JSON.stringify(el.type === 'checkbox' ? !!s[k] : k === 'calcAid' ? s[k] ?? 'off' : ['lessonGoal', 'paperLast', 'mixReview'].includes(k) ? Number(s[k] || 0) : s[k])) out[k] = v; });
     const m = [...box.querySelectorAll('[data-method]')].filter(x => x.checked).map(x => x.dataset.method);
     const order = l => [...l].sort((a, b) => ['mark', 'row', 'self'].indexOf(a) - ['mark', 'row', 'self'].indexOf(b));
     if (m.length && JSON.stringify(m) !== JSON.stringify(order(s.methods || []))) out.methods = m;

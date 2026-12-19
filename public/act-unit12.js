@@ -115,7 +115,7 @@
         solve: ctx => { const [w, h] = ctx.problem.size; ctx.state.tiles = rectCells(w, h).map(key); ctx.answers.count = String(w * h); }, say: ex => `一共用了 ${ex.problem.size[0] * ex.problem.size[1]} 塊。` },
       { title: '面積是多少', ids: ['area', 'unit'], hints: ['一塊是 1 平方公分。', '用了幾塊，就是幾平方公分。', '面積 = 塊數，單位是平方公分。'],
         think: '一塊是 1 平方公分，用了幾塊，就是幾平方公分。', together: '一起想：一塊是多少？',
-        figure: ctx => tileFig(ctx, { legend: true }),
+        figure: ctx => ctx.hint(3) >= 2 ? `<div class="ac-unit-hint">${tileFig(ctx, { legend: true })}<p class="figure-note" data-read>蓋滿裡面 → 平方公分</p></div>` : tileFig(ctx, { legend: true }),
         answer: ctx => `${fieldHtml(ctx, 'area', '面積是多少？', 3)}${ctx.choice('unit', '單位是什麼？', [['cm2', '平方公分'], ['cm', '公分'], ['piece', '塊']])}`,
         check: ctx => { const [w, h] = ctx.problem.size, v = num(ctx.answers.area); if (v === null) return { code: 'area', msg: '請填面積。' }; if (v !== w * h) return { code: 'area', obs: ob(v, w * h, { perimeter: 2 * (w + h), sum: w + h }), msg: '用了幾塊，面積就是幾平方公分。' }; if (!ctx.answers.unit) return { code: 'unit', msg: '選一個單位。' }; return ctx.answers.unit === 'cm2' ? null : { code: 'unit', obs: ctx.answers.unit === 'cm' ? 'unitLength' : 'other', msg: ctx.answers.unit === 'cm' ? '公分是量長度的。面積用平方公分。' : '「塊」要換成面積的單位：平方公分。' }; },
         solve: ctx => { const [w, h] = ctx.problem.size; ctx.answers.area = String(w * h); ctx.answers.unit = 'cm2'; }, say: ex => `面積是 ${ex.problem.size[0] * ex.problem.size[1]} 平方公分。` }
@@ -235,11 +235,16 @@
 
   // =============== 2-1 周長 ===============
   const PER = { easy: [[3, 2], [4, 2], [3, 1]], standard: [[5, 3], [4, 3], [6, 2]], challenge: [[4, 4], [5, 5], [3, 3]] };
+  // 第 40 版：路徑首尾相接，示範手指和描線都沿順時針走。
+  const around = ['top', 'right', 'bottom', 'left'];
+  const sumHint = ([w, h], name = '') => `<p class="figure-note" data-read>${name}長 + 寬 + 長 + 寬 = ${w} + ${h} + ${w} + ${h}</p>`;
+  function sidePaths([w, h], done, opts) {
+    const sides = [{ k: 'top', d: `M0 0H${w * U40}`, len: w, tx: w * U40 / 2, ty: -10 }, { k: 'right', d: `M${w * U40} 0V${h * U40}`, len: h, tx: w * U40 + 10, ty: h * U40 / 2 + 6, a: 'start' }, { k: 'bottom', d: `M${w * U40} ${h * U40}H0`, len: w, tx: w * U40 / 2, ty: h * U40 + 24 }, { k: 'left', d: `M0 ${h * U40}V0`, len: h, tx: -10, ty: h * U40 / 2 + 6, a: 'end' }];
+    return sides.map((s, i) => { const on = done.includes(s.k); return `<path d="${s.d}" pathLength="1" class="ac-side side-${s.k}${on ? ' on' : ''}${opts.pulse && (!opts.click || !on) ? ' ac-pulse-line' : ''}"/>${opts.click ? `<path d="${s.d}" class="ac-side-hit" data-side="${s.k}" role="button" aria-label="${['上', '右', '下', '左'][i]}邊"/>` : ''}<text x="${s.tx}" y="${s.ty}" text-anchor="${s.a || 'middle'}" class="ac-len len-${s.k}${on || opts.all ? '' : ' ac-hide'}">${s.len} 公分</text>`; }).join('');
+  }
   function perFig(ctx, opts = {}) {
-    const [w, h] = ctx.problem.size, done = ctx.state.sides || [];
-    const sides = [{ k: 'top', d: `M0 0H${w * U40}`, len: w, tx: w * U40 / 2, ty: -10 }, { k: 'right', d: `M${w * U40} 0V${h * U40}`, len: h, tx: w * U40 + 10, ty: h * U40 / 2 + 6, a: 'start' }, { k: 'bottom', d: `M0 ${h * U40}H${w * U40}`, len: w, tx: w * U40 / 2, ty: h * U40 + 24 }, { k: 'left', d: `M0 0V${h * U40}`, len: h, tx: -10, ty: h * U40 / 2 + 6, a: 'end' }];
-    const extra = sides.map((s, i) => { const on = done.includes(s.k); return `<path d="${s.d}" class="ac-side${on ? ' on' : ''}${opts.pulse && !on ? ' ac-pulse-line' : ''}"/>${opts.click ? `<path d="${s.d}" class="ac-side-hit" data-side="${s.k}" role="button" aria-label="${['上', '右', '下', '左'][i]}邊"/>` : ''}${on || opts.all ? `<text x="${s.tx}" y="${s.ty}" text-anchor="${s.a || 'middle'}" class="ac-len">${s.len} 公分</text>` : ''}`; }).join('');
-    return gridSVG({ cols: w, rows: h, cells: rectCells(w, h).map(c => ({ x: c[0], y: c[1], cls: 'ac-fill' })), extra, lines: true, pad: 60, aria: `${w} 公分、${h} 公分的${w === h ? '正方形' : '長方形'}` });
+    const [w, h] = ctx.problem.size, extra = sidePaths([w, h], ctx.state.sides || [], opts);
+    return gridSVG({ cols: w, rows: h, cells: rectCells(w, h).map(c => ({ x: c[0], y: c[1], cls: 'ac-per-in' })), extra, lines: true, pad: 44, padX: 96, aria: `${w} 公分、${h} 公分的${w === h ? '正方形' : '長方形'}` });
   }
   const perimeter = p => 2 * (p.size[0] + p.size[1]);
   A.register('perimeter', {
@@ -251,25 +256,29 @@
         think: '周長是沿著邊走一圈的長度。', together: '一起想：周長是裡面，還是邊？',
         figure: ctx => perFig(ctx, {}), answer: ctx => ctx.choice('what', '周長是什麼？', [['edge', '沿著邊走一圈的長度'], ['inside', '圖形裡面的大小'], ['corner', '圖形有幾個角']]),
         check: ctx => !ctx.answers.what ? { code: 'what', msg: '選一個答案。' } : ctx.answers.what === 'edge' ? null : { code: 'what', obs: ctx.answers.what === 'inside' ? 'choseArea' : 'wrongChoice', msg: ctx.answers.what === 'inside' ? '裡面的大小是面積。周長是邊。' : '周長是長度，不是數角。' },
-        solve: ctx => { ctx.answers.what = 'edge'; }, say: () => '周長是沿著邊走一圈的長度。' },
+        solve: ctx => { ctx.answers.what = 'edge'; }, demoBlank: true, say: () => '沿著邊走一圈，這一圈的長度就是周長。',
+        demo: async D => { await D.traceSides(around); await D.chooseFirst(); } },
       { title: '走一圈', ids: ['walk'], hints: ['點每一條邊，看它多長。', '還有沒點到的邊（閃爍的邊）。', '上、右、下、左，四條邊都要走到。'],
         think: '老師沿著邊走一圈：上、右、下、左。', together: '一起走：點每一條邊。',
         figure: ctx => perFig(ctx, { click: true, pulse: ctx.hint(1) >= 2 }),
         answer: ctx => `<p data-read data-say>沿著邊走一圈，點每一條邊。</p><p class="subtle" data-read>已經走了 ${(ctx.state.sides || []).length}／4 條邊。</p>`,
         bind: ctx => document.querySelectorAll('#figure1 [data-side]').forEach(el => el.onclick = () => { const l = ctx.state.sides = ctx.state.sides || []; if (!l.includes(el.dataset.side)) l.push(el.dataset.side); ctx.invalidate(1); ctx.rerender(); }),
         check: ctx => (ctx.state.sides || []).length < 4 ? { code: 'walk', obs: 'unfinished', msg: `還有 ${4 - (ctx.state.sides || []).length} 條邊沒走到。` } : null,
-        solve: ctx => { ctx.state.sides = ['top', 'right', 'bottom', 'left']; }, say: ex => `四條邊是 ${ex.problem.size[0]}、${ex.problem.size[1]}、${ex.problem.size[0]}、${ex.problem.size[1]} 公分。` },
+        solve: ctx => { ctx.state.sides = ['top', 'right', 'bottom', 'left']; }, demoBlank: true, say: () => '從上面開始走。',
+        demo: D => D.traceSides(around, { walk: true }) },
       { title: '算周長', ids: ['formula', 'per'], hints: ['四條邊加起來。', '長 + 寬 + 長 + 寬。', '周長 = （長 + 寬）× 2。'],
         think: '四條邊加起來，就是周長。', together: '一起算：四條邊加起來。',
-        figure: ctx => perFig(ctx, { all: true }),
+        figure: ctx => perFig(ctx, { all: true, pulse: ctx.hint(2) >= 2 }) + (ctx.hint(2) >= 3 ? sumHint(ctx.problem.size) : ''),
+        demoBlank: true, demo: async (D, ex) => { await D.traceSides(around, { sum: true }); await D.chooseFirst(); await D.fillAnswer(0, perimeter(ex.problem)); },
         answer: ctx => `${ctx.choice('formula', '選一個算周長的算式', [['sum', '長 + 寬 + 長 + 寬'], ['area', '長 × 寬'], ['two', '長 + 寬']])}${fieldHtml(ctx, 'per', '周長是幾公分？', 2)}`,
         check: ctx => { if (!ctx.answers.formula) return { code: 'formula', msg: '先選一個算式。' }; if (ctx.answers.formula !== 'sum') return { code: 'formula', obs: ctx.answers.formula === 'area' ? 'choseArea' : 'wrongChoice', msg: ctx.answers.formula === 'area' ? '長 × 寬是面積。周長是四條邊加起來。' : '長 + 寬只有半圈，還要再走一半。' }; const v = num(ctx.answers.per); return v === null ? { code: 'per', msg: '請填周長。' } : v === perimeter(ctx.problem) ? null : { code: 'per', obs: ob(v, perimeter(ctx.problem), { sum: perimeter(ctx.problem) / 2 }), msg: '四條邊加起來，再算一次。' }; },
-        solve: ctx => { ctx.answers.formula = 'sum'; ctx.answers.per = String(perimeter(ctx.problem)); }, say: ex => `四條邊加起來，周長是 ${perimeter(ex.problem)} 公分。` },
+        solve: ctx => { ctx.answers.formula = 'sum'; ctx.answers.per = String(perimeter(ctx.problem)); }, say: () => '沿著邊走，邊走邊加。' },
       { title: '寫單位', ids: ['unit'], hints: ['周長是長度。', '長度用公分。', '周長的單位是公分，不是平方公分。'],
         think: '周長是長度，單位是公分。', together: '一起想：周長是長度還是面積？',
-        figure: ctx => perFig(ctx, { all: true }), answer: ctx => ctx.choice('unit', '周長用哪個單位？', [['cm', '公分'], ['cm2', '平方公分'], ['piece', '格']]),
+        demoBlank: true, demo: async D => { await D.traceSides(['top']); await D.chooseFirst(); },
+        figure: ctx => perFig(ctx, { all: true, pulse: ctx.hint(3) >= 2 }) + (ctx.hint(3) >= 2 ? '<p class="figure-note" data-read>量邊 → 公分</p>' : ''), answer: ctx => ctx.choice('unit', '周長用哪個單位？', [['cm', '公分'], ['cm2', '平方公分'], ['piece', '格']]),
         check: ctx => !ctx.answers.unit ? { code: 'unit', msg: '選一個單位。' } : ctx.answers.unit === 'cm' ? null : { code: 'unit', obs: ctx.answers.unit === 'cm2' ? 'unitArea' : 'other', msg: ctx.answers.unit === 'cm2' ? '平方公分是面積的單位。周長是長度。' : '周長是長度，用公分。' },
-        solve: ctx => { ctx.answers.unit = 'cm'; }, say: () => '周長的單位是公分。' }
+        solve: ctx => { ctx.answers.unit = 'cm'; }, say: () => '周長是量邊有多長，是長度，用公分。' }
     ],
     reasons: [['walk', '沿著邊走一圈'], ['formula', '選對算式'], ['hint', '看提示'], ['alone', '我自己想']],
     done: ctx => `周長是 ${perimeter(ctx.problem)} 公分。（面積是 ${ctx.problem.size[0] * ctx.problem.size[1]} 平方公分，兩個不一樣喔！）`,
@@ -308,6 +317,11 @@
   // =============== 2-3 周長一樣，面積也一樣嗎 ===============
   const SAME = { easy: [[[5, 1], [3, 3]], [[4, 2], [5, 1]], [[4, 1], [3, 2]]], standard: [[[6, 2], [4, 4]], [[5, 3], [6, 2]], [[7, 1], [4, 4]]], challenge: [[[6, 1], [3, 2], 'area'], [[8, 1], [4, 2], 'area'], [[9, 1], [3, 3], 'area']] };
   function sameFig(ctx, opts = {}) {
+    if (opts.per) {
+      const [a, b] = ctx.problem.rects, level = ctx.hint(1), offset = a[0] + 5;
+      const extra = [a, b].map((size, i) => `<g class="per-${i}" transform="translate(${i * offset * U40} 0)"><text x="0" y="-43" class="ac-tag">${i ? 'B' : 'A'}</text>${sidePaths(size, [], { all: true, pulse: level >= 2 })}</g>`).join('');
+      return gridSVG({ cols: offset + b[0], rows: Math.max(a[1], b[1]), lines: false, padX: 96, pad: 72, extra, aria: `長方形 A：${a[0]} 公分、${a[1]} 公分；長方形 B：${b[0]} 公分、${b[1]} 公分` }) + (level >= 3 ? sumHint(a, 'A：') + sumHint(b, 'B：') : '');
+    }
     const [a, b] = ctx.problem.rects, gap = 2, cols = a[0] + gap + b[0], rows = Math.max(a[1], b[1]);
     const cells = [...rectCells(a[0], a[1]).map(c => ({ x: c[0], y: c[1], cls: 'ac-a' })), ...rectCells(b[0], b[1], a[0] + gap).map(c => ({ x: c[0], y: c[1], cls: 'ac-b' }))];
     const lab = (r, x0) => opts.labels ? `<text x="${x0 * U40 + r[0] * U40 / 2}" y="${r[1] * U40 + 22}" text-anchor="middle" class="ac-len">${r[0]} 公分</text><text x="${x0 * U40 - 8}" y="${r[1] * U40 / 2 + 6}" text-anchor="end" class="ac-len">${r[1]}</text>` : '';
@@ -325,16 +339,28 @@
         check: ctx => ctx.answers.guess ? null : { code: 'guess', msg: '先猜一猜。' }, solve: ctx => { ctx.answers.guess = 'diff'; }, say: () => '老師猜不一樣，等一下算算看。' },
       { title: '算周長', ids: ['pA', 'pB'], hints: ['周長是四條邊加起來。', '長 + 寬 + 長 + 寬。', 'A 和 B 分開算周長。'],
         think: '四條邊加起來，A 和 B 分開算。', together: '一起算：A 和 B 的周長。',
-        figure: ctx => sameFig(ctx, { labels: true, lines: false }),
+        figure: ctx => sameFig(ctx, { per: true }),
+        demoBlank: true, demo: async (D, ex) => {
+          for (const [i, size] of ex.problem.rects.entries()) {
+            await D.traceSides(around, { group: '.per-' + i, name: i ? 'B：' : 'A：', sum: true });
+            await D.fillAnswer(i, perimeter({ size }));
+          }
+        },
         answer: ctx => `${fieldHtml(ctx, 'pA', 'A 的周長是幾公分？', 1)}${fieldHtml(ctx, 'pB', 'B 的周長是幾公分？', 1)}`,
         check: ctx => { const [a, b] = ctx.problem.rects, x = num(ctx.answers.pA), y = num(ctx.answers.pB); if (x === null || y === null) return { code: 'per', msg: '兩個都要填。' }; if (x !== 2 * (a[0] + a[1])) return { code: 'per', obs: x === a[0] * a[1] ? 'eqAreaValue' : ob(x, 2 * (a[0] + a[1]), { sum: a[0] + a[1] }), msg: 'A：長 + 寬 + 長 + 寬，再算一次。' }; if (y !== 2 * (b[0] + b[1])) return { code: 'per', obs: y === b[0] * b[1] ? 'eqAreaValue' : ob(y, 2 * (b[0] + b[1]), { sum: b[0] + b[1] }), msg: 'B：長 + 寬 + 長 + 寬，再算一次。' }; return null; },
-        solve: ctx => { const [a, b] = ctx.problem.rects; ctx.answers.pA = String(2 * (a[0] + a[1])); ctx.answers.pB = String(2 * (b[0] + b[1])); }, say: ex => { const [a, b] = ex.problem.rects; return `A 的周長是 ${2 * (a[0] + a[1])} 公分，B 的周長是 ${2 * (b[0] + b[1])} 公分。`; } },
+        solve: ctx => { const [a, b] = ctx.problem.rects; ctx.answers.pA = String(2 * (a[0] + a[1])); ctx.answers.pB = String(2 * (b[0] + b[1])); }, say: () => 'A 和 B 分開算周長。' },
       { title: '算面積', ids: ['aA', 'aB'], hints: ['面積可以數格子，也可以用長 × 寬。', '一排幾格、有幾排。', 'A 和 B 分開算面積。'],
         think: '長 × 寬，A 和 B 分開算面積。', together: '一起算：A 和 B 的面積。',
         figure: ctx => sameFig(ctx, { labels: true }),
+        demoBlank: true, demo: async (D, ex) => {
+          for (const [i, [w, h]] of ex.problem.rects.entries()) {
+            await D.lightRows(i ? '.ac-b' : '.ac-a', w, h, i ? 'B' : 'A');
+            await D.fillAnswer(i, w * h);
+          }
+        },
         answer: ctx => `${fieldHtml(ctx, 'aA', 'A 的面積是幾平方公分？', 2)}${fieldHtml(ctx, 'aB', 'B 的面積是幾平方公分？', 2)}`,
         check: ctx => { const [a, b] = ctx.problem.rects, x = num(ctx.answers.aA), y = num(ctx.answers.aB); if (x === null || y === null) return { code: 'area', msg: '兩個都要填。' }; if (x !== a[0] * a[1]) return { code: 'area', obs: ob(x, a[0] * a[1], { perimeter: 2 * (a[0] + a[1]), sum: a[0] + a[1] }), msg: 'A：長 × 寬，或數一數格子。' }; if (y !== b[0] * b[1]) return { code: 'area', obs: ob(y, b[0] * b[1], { perimeter: 2 * (b[0] + b[1]), sum: b[0] + b[1] }), msg: 'B：長 × 寬，或數一數格子。' }; return null; },
-        solve: ctx => { const [a, b] = ctx.problem.rects; ctx.answers.aA = String(a[0] * a[1]); ctx.answers.aB = String(b[0] * b[1]); }, say: ex => { const [a, b] = ex.problem.rects; return `A 的面積是 ${a[0] * a[1]}，B 是 ${b[0] * b[1]} 平方公分。`; } },
+        solve: ctx => { const [a, b] = ctx.problem.rects; ctx.answers.aA = String(a[0] * a[1]); ctx.answers.aB = String(b[0] * b[1]); }, say: () => 'A 和 B 分開算面積。' },
       { title: '想一想', ids: ['concl'], hints: ['比一比，哪一個一樣，哪一個不一樣？', '算出來的數字，告訴你答案。', ''].map((h, i) => h || '周長一樣，面積不一定一樣；面積一樣，周長也不一定一樣。'),
         think: '算出來的數字告訴我們：不一定一樣。', together: '一起想：算出來的結果怎麼樣？',
         figure: ctx => sameFig(ctx, { labels: true }),

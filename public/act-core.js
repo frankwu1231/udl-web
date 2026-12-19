@@ -22,7 +22,7 @@
 
   // 方格圖：cells = [{x,y,cls,label,half:'tl'|'tr'|'bl'|'br',attrs}]，每格 u 像素
   function gridSVG(o) {
-    const { cols, rows, u = 40, cells = [], lines = true, outline = null, extra = '', pad = 26, aria = '方格圖', id = '' } = o;
+    const { cols, rows, u = 40, cells = [], lines = true, outline = null, extra = '', pad = 26, padX = pad, aria = '方格圖', id = '' } = o;
     const W = cols * u, H = rows * u;
     let g = '';
     if (lines) { for (let x = 0; x <= cols; x++) g += `M${x * u} 0V${H}`; for (let y = 0; y <= rows; y++) g += `M0 ${y * u}H${W}`; }
@@ -34,7 +34,7 @@
       return shape + lb;
     }).join('');
     const ol = outline ? `<path d="${outline}" class="ac-outline"/>` : '';
-    return `<svg class="ac-svg" ${id ? `id="${id}"` : ''} viewBox="${-pad} ${-pad} ${W + 2 * pad} ${H + 2 * pad}" role="img" aria-label="${esc(aria)}"><path d="${g}" class="ac-grid"/>${body}${ol}${extra}</svg>`;
+    return `<svg class="ac-svg" ${id ? `id="${id}"` : ''} viewBox="${-padX} ${-pad} ${W + 2 * padX} ${H + 2 * pad}" role="img" aria-label="${esc(aria)}"><path d="${g}" class="ac-grid"/>${body}${ol}${extra}</svg>`;
   }
   // 由格子集合算出外框路徑（直角多邊形的邊）
   function outlineOf(cells, u = 40) {
@@ -82,10 +82,10 @@
     const view = () => `<div class="sd-plugin">${st.figure ? `<div class="sd-pfig">${st.figure(ex)}</div>` : ''}<div class="sd-ans">${st.answer(ex)}</div></div>`;
     return [
       // 有 A、B 兩個圖形時，手指分別指 A 和 B（第 23 版：不再指在兩個圖形中間）
-      { say: st.think || st.hints[0], html: () => { ex = make(); return view(); }, act: async D => { if (D.els('.sd-pfig .ac-a').length && D.els('.sd-pfig .ac-b').length) { await D.pointGroup('.sd-pfig .ac-a'); await D.pointGroup('.sd-pfig .ac-b'); } else await D.point('.sd-pfig svg, .sd-pfig, .sd-ans'); } },
+      { say: st.think || st.hints[0], html: () => { ex = make(); return view(); }, act: async D => { if (st.demoIntro) return st.demoIntro(D, ex); if (pkgOf(pl.id)?.id === 'area' && D.els('.sd-pfig .ac-side').length) return D.sideStart(); if (D.els('.sd-pfig .ac-a').length && D.els('.sd-pfig .ac-b').length) { await D.pointGroup('.sd-pfig .ac-a'); await D.pointGroup('.sd-pfig .ac-b'); } else await D.point('.sd-pfig svg, .sd-pfig, .sd-ans'); } },
       // 步驟可以自訂示範動作（st.demo），例如 3-2 沿著左邊一排一排往下數
       // 第 25 版：格子和記號從 1 數到最後一個（以前只指前 4 個）
-      { say: () => st.say ? st.say(ex) : st.hints[2], html: () => { st.solve(ex); return view(); }, act: async D => { if (st.demo) { await st.demo(D, ex); return; } if (D.els('.sd-pfig .ac-mark, .sd-pfig .ac-tile').length) await D.countAll('.sd-pfig .ac-mark, .sd-pfig .ac-tile'); await D.pointAll('.sd-pfig .ac-side.on, .sd-ans [aria-pressed=true], .sd-ans input.sd-filled'); } }
+      { demoBlank: st.demoBlank, say: () => st.say ? st.say(ex) : st.hints[2], html: () => { if (!st.demoBlank) st.solve(ex); return view(); }, act: async D => { if (st.demo) { await st.demo(D, ex); return; } if (D.els('.sd-pfig .ac-mark, .sd-pfig .ac-tile').length) await D.countAll('.sd-pfig .ac-mark, .sd-pfig .ac-tile'); await D.pointAll('.sd-pfig .ac-side.on, .sd-ans [aria-pressed=true], .sd-ans input.sd-filled'); } }
     ];
   }
 

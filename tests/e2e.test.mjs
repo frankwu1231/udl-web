@@ -2865,3 +2865,162 @@ test('第 39 版：不在研究名單的測試教師也看得到「現場試用�
   await page.waitForFunction(async () => { const d = await (await fetch('/api/teacher/lessons')).json(); return d.draft?.research?.students === 8 && d.draft?.research?.teachers === 10; });
   assert.deepEqual(errors, []); await ctx.close();
 });
+
+test('第 40 版：八個設定的預設值、建議設定、教師表單儲存與驗證', { skip: skip || !distReady }, async () => {
+  await setup(); await publish({});
+  const page = await browser.newPage();
+  await page.goto(base + '/teacher.html'); await page.waitForSelector('#judgeFirst', { state: 'attached' });
+  const off = { judgeFirst: false, paperLast: 0, mixReview: 0, demoFirst: false, modeLadder: false, autoRead: false, leastPrompt: false, calcAid: 'off' };
+  const mid = { judgeFirst: true, paperLast: 2, mixReview: 2, demoFirst: true, modeLadder: true, autoRead: true, leastPrompt: true, calcAid: 'add' };
+  const keys = Object.keys(off);
+  const values = await page.evaluate(keys => {
+    const F = window.learningFlow, pick = obj => Object.fromEntries(keys.map(k => [k, obj[k]]));
+    return [pick(F.settings({})), pick(F.PROFILES.mid.settings), F.valid(F.defaults),
+      keys.filter(k => F.valid({ ...F.defaults, [k]: k === 'paperLast' ? 3 : k === 'mixReview' ? 1 : 'bad' }))];
+  }, keys);
+  assert.deepEqual(values, [off, mid, true, []]);
+  await page.click('[data-profile="mid"]');
+  assert.deepEqual(await page.evaluate(() => window.learningFlow.readAids()), mid);
+  await page.selectOption('#shape', 'perimeter');
+  await page.uncheck('#judgeFirst'); await page.selectOption('#paperLast', '1');
+  await page.selectOption('#mixReview', '3'); await page.selectOption('#calcAid', 'times');
+  await page.click('#quickPublish'); await page.waitForFunction(() => /已發布/.test(document.querySelector('#quickSection').textContent));
+  const saved = await page.evaluate(async keys => {
+    const c = (await (await fetch('/api/teacher/lessons')).json()).published;
+    return [c.activities.perimeter, c.rectangle].map(a => Object.fromEntries(keys.map(k => [k, a.settings[k]])));
+  }, keys);
+  assert.deepEqual(saved, [{ ...mid, judgeFirst: false, paperLast: 1, mixReview: 3, calcAid: 'times' }, mid]);
+  await page.close();
+});
+
+test('第 40 版：2-1 走一圈逐邊描線、手指沿外框、算周長逐項累加再作答', { skip: skip || !distReady }, async () => {
+  const { page } = await act('perimeter');
+  const results = await page.evaluate(async () => {
+    const run = async step => {
+      const host = document.createElement('div'); document.body.appendChild(host);
+      const scenes = areaActs.demoScenes(areaActs.get('perimeter'), step);
+      const player = stepDemo.mount(host, { scenes }), q = sel => host.querySelector(sel);
+      const counts = [], sums = [], sides = [], errors = [];
+      let frames = 0, moving = false, lastX;
+      const sample = () => {
+        if (!q('.sd-count').textContent.startsWith('第 2')) return;
+        const on = [...host.querySelectorAll('.ac-side.on')], n = on.length;
+        if (counts.at(-1) !== n) {
+          counts.push(n);
+          if (n) sides.push(on.at(-1).classList[1]);
+          if (n && step === 2) sums.push(q('.sd-sum')?.textContent);
+          if (!n && q('.sd-ans [aria-pressed=true],.sd-filled')) errors.push('預填答案');
+        }
+        if (!n || !q('.sd-finger.show') || q('.sd-ans [aria-pressed=true]')) return;
+        const path = on.at(-1), r = path.getBoundingClientRect(), finger = q('.sd-finger').getBoundingClientRect();
+        const x = finger.left + 10, y = finger.top + 4;
+        if (step === 1 && (x < r.left - 3 || x > r.right + 3 || y < r.top - 3 || y > r.bottom + 3)) errors.push([x, y, n]);
+        if (n === 1 && lastX !== undefined && x > lastX + 1) moving = true;
+        frames++; lastX = x;
+      };
+      const timer = setInterval(sample, 35);
+      try { await player.play(); } finally { clearInterval(timer); }
+      const lengths = [...host.querySelectorAll('.ac-len')].map(el => parseInt(el.textContent));
+      const result = { counts, sums, sides, errors, frames, moving, lengths, answer: q('input')?.value, text: q('.sd-ans').textContent, chosen: !!q('[aria-pressed=true]') };
+      host.remove(); return result;
+    };
+    return [await run(1), await run(2)];
+  });
+  for (const r of results) {
+    assert.deepEqual(r.counts, [0, 1, 2, 3, 4]); assert.deepEqual(r.sides, ['side-top', 'side-right', 'side-bottom', 'side-left']);
+    assert.deepEqual(r.errors, []); assert.ok(r.frames > 4 && r.moving);
+  }
+  assert.match(results[0].text, /已經走了 4／4 條邊/);
+  const { lengths, sums, answer, chosen } = results[1], total = lengths.reduce((a, b) => a + b);
+  assert.deepEqual(sums, lengths.map((_, i) => lengths.slice(0, i + 1).join(' + ') + (i === 3 ? ' = ' + total : '')));
+  assert.equal(answer, String(total)); assert.ok(chosen);
+  await page.context().close();
+});
+
+test('第 40 版：6×2 與三種難度的 2-1、2-3 周長標籤完整，提示只列加數', { skip: skip || !distReady }, async () => {
+  const { page } = await act('perimeter');
+  const bad = await page.evaluate(() => {
+    const box = document.createElement('div'), errors = []; document.body.appendChild(box);
+    box.style.width = '340px';
+    for (const id of ['perimeter', 'samePerimeter']) for (const level of ['easy', 'standard', 'challenge']) for (let i = 0; i < 3; i++) {
+      const pl = areaActs.get(id), problem = pl.makeProblem(level, i), step = id === 'perimeter' ? 2 : 1;
+      const sizes = problem.rects || [problem.size], ctx = { problem, state: {}, hint: () => 2 };
+      box.innerHTML = pl.steps[step].figure(ctx);
+      const svg = box.querySelector('svg'), r = svg.getBoundingClientRect(), labels = [...svg.querySelectorAll('.ac-len')];
+      if (!r.width || labels.length !== sizes.length * 4 || svg.querySelectorAll('.ac-pulse-line').length !== labels.length || box.querySelector('.figure-note')) errors.push(problem);
+      for (const el of labels) {
+        const b = el.getBoundingClientRect();
+        if (!b.width || b.left < r.left || b.right > r.right || b.top < r.top || b.bottom > r.bottom || getComputedStyle(el).opacity === '0') errors.push([problem, el.textContent]);
+      }
+      box.innerHTML = pl.steps[step].figure({ ...ctx, hint: () => 3 });
+      sizes.forEach(([a, b], j) => {
+        if (!box.querySelectorAll('.figure-note')[j]?.textContent.endsWith(`長 + 寬 + 長 + 寬 = ${a} + ${b} + ${a} + ${b}`)) errors.push(problem);
+      });
+    }
+    box.remove(); return errors;
+  });
+  assert.deepEqual(bad, []); await page.context().close();
+});
+
+test('第 40 版：教師觀察可以替個別學生覆寫八項設定，重整後仍保留', { skip: skip || !distReady }, async () => {
+  const p = await student('rectangle', { judgeFirst: false, paperLast: 0, mixReview: 0, demoFirst: false, modeLadder: false, autoRead: false, leastPrompt: false, calcAid: 'off',
+    __research: { url: '', key: '', teachers: 4, students: 6, server: true } });
+  await pickWho(p.page, { teacher: 'T04', num: '06' });
+  await p.page.waitForSelector('#start'); await p.start(); await p.page.click('#teacher');
+  const changes = { judgeFirst: true, paperLast: 1, mixReview: 3, demoFirst: true, modeLadder: true, autoRead: true, leastPrompt: true, calcAid: 'times' };
+  for (const [k, v] of Object.entries(changes)) {
+    if (v === true) await p.page.check('#' + k);
+    else await p.page.selectOption('#' + k, String(v));
+  }
+  await p.page.selectOption('#reason', 'lowAccuracy'); await p.page.click('#apply');
+  await p.page.waitForFunction(() => !document.querySelector('#tools').open);
+  await p.page.reload(); await p.page.waitForFunction(() => window.areaResearch.overrides('rectangle')?.calcAid === 'times');
+  assert.deepEqual(await p.page.evaluate(() => window.areaResearch.overrides('rectangle')), changes);
+  assert.deepEqual(p.errors, []); await p.page.context().close();
+});
+
+test('第 40 版：2-3 兩圖各自描邊加總與逐排算面積，長方形和正方形先示範排數', { skip: skip || !distReady }, async () => {
+  const { page } = await act('samePerimeter');
+  const errors = await page.evaluate(async () => {
+    const errors = [], host = document.createElement('div'); document.body.appendChild(host);
+    for (const step of [1, 2]) {
+      const scenes = areaActs.demoScenes(areaActs.get('samePerimeter'), step);
+      const player = stepDemo.mount(host, { scenes });
+      await player.play();
+      const [a, b, c, d] = host.querySelector('svg').getAttribute('aria-label').match(/\d+/g).map(Number);
+      if (step === 1 && (host.querySelectorAll('.ac-side.on').length !== 8 || host.querySelectorAll('.sd-sum').length !== 2)) errors.push('周長');
+      if (step === 2 && host.querySelectorAll('.ac-row-lit').length !== a * b + c * d) errors.push('面積');
+      const expected = step === 1 ? [2 * (a + b), 2 * (c + d)] : [a * b, c * d];
+      host.querySelectorAll('input').forEach((el, i) => { if (Number(el.value) !== expected[i]) errors.push(el.value); });
+    }
+    for (const type of ['rectangle', 'square']) for (const step of [4, 5]) {
+      const ex = stepDemo.example(type), script = stepDemo.script(type, step, 'mark', ex), rows = [];
+      await script[0].act({ markRow: async r => rows.push(r) });
+      if (script[0].stage !== 'grid' || !script[0].sum || rows.length !== ex[1] || !script[0].say.includes(ex[0] + ' × ' + ex[1])) errors.push([type, step]);
+    }
+    return errors;
+  });
+  assert.deepEqual(errors, []); await page.context().close();
+});
+
+test('第 40 版：長方形列式與計算提示顯示兩邊及格線，寫單位提示閃爍內部', { skip: skip || !distReady }, async () => {
+  const p = await student('rectangle', { flow: 'custom', keep: [], grid: false, tryFirst: false });
+  await p.start();
+  for (const step of [4, 5, 6]) {
+    const fig = p.page.locator('#figure' + step), hint = p.page.locator('#hint' + step);
+    await hint.click(); await hint.click();
+    if (step === 6) {
+      assert.equal(await fig.locator('.pulse-fill').count(), 1);
+      assert.match(await fig.innerText(), /蓋滿裡面 → 平方公分/); break;
+    }
+    assert.equal(await fig.locator('.pulse-line').count(), 2);
+    const before = await fig.locator('path').count(); await hint.click();
+    assert.ok(await fig.locator('path').count() > before + 1);
+    const [a, b] = await fig.locator('.lbl').evaluateAll(els => els.map(el => parseInt(el.textContent)));
+    if (step === 4) {
+      await p.choose('formula', 'product'); await p.page.fill('#a', String(a)); await p.page.fill('#b', String(b));
+    } else await p.page.fill('#total', String(a * b));
+    await p.check(); await p.next();
+  }
+  assert.deepEqual(p.errors, []); await p.page.context().close();
+});

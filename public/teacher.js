@@ -143,7 +143,7 @@
   // ---------- 第 26 版：研究紀錄（網站資料庫）：每位學生的節次、紀錄筆數、設定變更與理由 ----------
   const DIRECTION = { increase: '增加支持', decrease: '減少支持', advance: '進階', maintain: '維持', load: '任務負荷', other: '其他' };
   const REASON = { lowAccuracy: '答對率偏低', manyHints: '提示用得多', accurateButHints: '答對率高，但還靠提示', independent: '已能獨立完成', engagement: '情緒或專注', taskLoad: '題量或流程負荷', other: '其他' };
-  const FIELD = { support: '提示程度', mode: '教學階段', methods: '可用方法', video: '示範影片時機', tryFirst: '先試一次', lessonGoal: '題數', flow: '解題流程', _decision: '決定' };
+  const FIELD = { ...F.aidLabels, support: '提示程度', mode: '教學階段', methods: '可用方法', video: '示範影片時機', tryFirst: '先試一次', lessonGoal: '題數', flow: '解題流程', _decision: '決定' };
   const csvSafe = v => { const t = String(v ?? ''); return /^[=+\-@\t\r]/.test(t) && !/^-?\d+(\.\d+)?$/.test(t) ? "'" + t : t; };
   const toCsv = rows => '﻿' + rows.map(r => r.map(v => '"' + csvSafe(v).replaceAll('"', '""') + '"').join(',')).join('\r\n');
   function download(name, text, box) {
@@ -295,6 +295,8 @@
       <label class="check"><input id="voice" type="checkbox" ${s.voice ? 'checked' : ''}>回顧時可以錄音說給老師聽（錄音只存在該分頁，不會上傳）</label>
       <label>示範影片（分步示範：看一段 → 自己做一步）<select id="video"><option value="hint">老師示範模式，以及看到第 3 層提示時出現</option><option value="always">每一步都可以按「看示範影片」</option><option value="off">不使用</option></select></label>
       <label>這次做幾題<select id="lessonGoal">${F.LESSON_GOALS.map(n => `<option value="${n}">${n ? n + ' 題（畫面顯示「第幾／' + n + ' 題」，做完提醒休息）' : '不限'}</option>`).join('')}</select></label>
+      <h3>面積自學設定</h3>
+      ${F.aidForm(s)}
       <label>休息提醒<select id="rest"><option value="0">不提醒（學生仍可自己按「休息一下」）</option><option value="2">每做 2 題提醒休息 1 分鐘</option><option value="3">每做 3 題提醒休息 1 分鐘</option></select></label>
 
       <h2>可以選的方法</h2>
@@ -467,7 +469,7 @@
     if (h3) d.hints3 = h3; else delete d.hints3;
     const old = F.settings(d), val = (k, f) => $(k) ? f($(k)) : old[k];
     d.settings = {
-      ...old,
+      ...old, ...F.readAids(),
       flow: val('flow', e => e.value), keep: $('customFlow') ? [...document.querySelectorAll('[data-keep]:checked')].map(e => Number(e.dataset.keep)) : old.keep,
       support: $('lessonSupport').value, labels: val('labels', e => e.value), grid: val('grid', e => e.checked), rate: $('rate').value, ai: val('ai', e => e.checked), reward: $('reward').checked, sound: $('sound').checked,
       hintGate: $('hintGate').checked, tryFirst: $('tryFirst').checked, difficulty: $('difficulty').value,

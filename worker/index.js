@@ -104,7 +104,7 @@ if(s.breaks!==undefined&&!(Array.isArray(s.breaks)&&s.breaks.length<=6&&s.breaks
 if(s.keep!==undefined&&!(Array.isArray(s.keep)&&s.keep.length<=4&&s.keep.every(v=>[0,1,2,3].includes(v))))return false;
 if(s.labels!==undefined&&!['reveal','always'].includes(s.labels))return false;
 if(s.rate!==undefined&&!['slow','normal'].includes(s.rate))return false;
-for(const k of ['ai','reward','sound','grid','confidence','selfAsk','badges','voice','handsOn','zhuyin','contrast','convert','fading','buddy','buddyVoice','attention','tryFirst','simple','tour','guide','practice'])if(s[k]!==undefined&&typeof s[k]!=='boolean')return false;
+for(const k of ['ai','reward','sound','grid','confidence','selfAsk','badges','voice','handsOn','zhuyin','contrast','convert','fading','buddy','buddyVoice','attention','tryFirst','simple','tour','guide','practice','judgeFirst','demoFirst','modeLadder','autoRead','leastPrompt'])if(s[k]!==undefined&&typeof s[k]!=='boolean')return false;
 if(s.profile!==undefined&&!['mid','ld','general'].includes(s.profile))return false;
 if(s.simpleShow!==undefined&&!(Array.isArray(s.simpleShow)&&s.simpleShow.length<=5&&new Set(s.simpleShow).size===s.simpleShow.length&&s.simpleShow.every(v=>['aids','say','progress','selfAsk','hint'].includes(v))))return false;
 if(s.buddyWait!==undefined&&![30,60,90].includes(s.buddyWait))return false;
@@ -113,6 +113,9 @@ if(s.mode!==undefined&&!['self','together','demo','probe'].includes(s.mode))retu
 if(s.goalKind!==undefined&&!['hints','firstTry'].includes(s.goalKind))return false;
 // 第 23 版：目標詢問頻率、這次做幾題、自訂步驟名稱
 if(s.srlAsk!==undefined&&!['first','every3','always','off'].includes(s.srlAsk))return false;
+if(s.paperLast!==undefined&&![0,1,2].includes(s.paperLast))return false;
+if(s.mixReview!==undefined&&![0,2,3].includes(s.mixReview))return false;
+if(s.calcAid!==undefined&&!['off','times','add'].includes(s.calcAid))return false;
 if(s.lessonGoal!==undefined&&![0,3,5,8,10].includes(s.lessonGoal))return false;
 if(s.stepNames!==undefined&&!(s.stepNames&&typeof s.stepNames==='object'&&!Array.isArray(s.stepNames)&&Object.entries(s.stepNames).every(([k,v])=>/^[0-6]$/.test(k)&&typeof v==='string'&&v.trim().length<=12&&!/[<>&"'`]/.test(v))))return false;
 if(s.textSize!==undefined&&!['normal','large','xlarge'].includes(s.textSize))return false;
@@ -299,11 +302,11 @@ await env.DB.prepare('UPDATE research_sessions SET invalid_reason = ?, invalid_n
 return json({ok:true});}catch{return json({error:'research_storage_unavailable'},503);}}
 
 // 學生個別設定：只存「和班級設定不同」的欄位。欄位與方向依計畫書的歸類表。
-const OVERRIDE_KEYS=['support','mode','methods','video','tryFirst','lessonGoal','flow'];
+const OVERRIDE_KEYS=['support','mode','methods','video','tryFirst','lessonGoal','flow','judgeFirst','demoFirst','modeLadder','autoRead','leastPrompt','paperLast','mixReview','calcAid'];
 const REASONS=new Set(['lowAccuracy','manyHints','accurateButHints','independent','engagement','taskLoad','other']);
 const DECISIONS=new Set(['change','keep','advance','back']);
 // 班級沒設定時的預設值（tryFirst、lessonGoal 在教材預設裡沒有，補上，方向歸類才算得出來）
-const settingBase=()=>({tryFirst:false,lessonGoal:0,...lessonDefaults.rectangle.settings});
+const settingBase=()=>({tryFirst:false,lessonGoal:0,judgeFirst:false,paperLast:0,mixReview:0,demoFirst:false,modeLadder:false,autoRead:false,leastPrompt:false,calcAid:'off',...lessonDefaults.rectangle.settings});
 function validOverride(o){if(!o||typeof o!=='object'||Array.isArray(o)||Object.keys(o).some(k=>!OVERRIDE_KEYS.includes(k)))return false;return validSettings({...lessonDefaults.rectangle.settings,...o});}
 const supportLevel={support:v=>({faded:0,full:1})[v],mode:v=>({self:0,together:1,demo:2})[v],video:v=>({off:0,hint:1,always:2})[v],tryFirst:v=>v===true?0:v===false?1:undefined,methods:v=>Array.isArray(v)?(v.includes('mark')?1:0)+(v.includes('row')?1:0):undefined};
 // 回傳 [方向, 幾級]：increase 增加支持、decrease 減少支持、load 任務負荷、other 其他

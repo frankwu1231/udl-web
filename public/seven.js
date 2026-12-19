@@ -262,7 +262,7 @@
 
   function pulseFor(s) {
     if (hintLevel[s] < 2 || checked.has(s)) return '';
-    return ['inside', 'piece', 'base', 'height', 'both', '', ''][s];
+    return ['inside', 'piece', 'base', 'height', 'both', grid() ? 'both' : '', 'inside'][s];
   }
 
   function figure(s) {
@@ -288,12 +288,12 @@
         <p class="figure-note" data-read data-say>${s === 1 ? (method === 'row' ? `點一排，排尾的數字會加上 ${a}。` : '點一格，格子裡會出現數字。') : '一小格是 1 平方公分。'}</p>`;
     }
     const L = labelState(s);
-    const opts = { frame: s === 1 ? frame : 0, showBase: L.showBase, showHeight: L.showHeight, pulse: pulseFor(s), replay, dragFrom: s === 1 ? dragFrom : null, gridLines: settings.grid };
+    const opts = { frame: s === 1 ? frame : 0, showBase: L.showBase, showHeight: L.showHeight, pulse: pulseFor(s), replay, dragFrom: s === 1 ? dragFrom : null, gridLines: settings.grid || (grid() && ((s === 4 || s === 5) && level >= 3 || s === 6 && level >= 2)) };
     if (s === 1 && level >= 2 && frame !== 1) opts.pulse = '';
     if (s === 4 && edgeFocus) opts.pulse = edgeFocus;   // 列算式：點哪個方格，圖上就亮哪條邊
     if (!grid() && s === 2 && !revealed.base && settings.labels !== 'always') opts.baseClickable = true;
     if (!grid() && s === 3 && !lineOk) { opts.lines = lineMap(); opts.selected = answers.height || ''; opts.showHeight = settings.labels === 'always' && false; }
-    return window.sevenDiagram(type, dims(), opts);
+    return window.sevenDiagram(type, dims(), opts) + (s === 6 && level >= 2 ? '<p class="figure-note" data-read>蓋滿裡面 → 平方公分</p>' : '');
   }
   function lineMap() { const kinds = ['height', 'side', 'dash']; const m = {}; orders.lines.forEach((l, i) => { m[l] = kinds[i]; }); return Object.fromEntries(Object.entries(m).sort()); }
 
@@ -1314,7 +1314,7 @@
   const REASONS = [['lowAccuracy', '答對率偏低'], ['manyHints', '提示用得多'], ['accurateButHints', '答對率高，但還靠提示'], ['independent', '已能獨立完成'], ['engagement', '情緒或專注'], ['taskLoad', '題量或流程負荷'], ['other', '其他']];
   const DIR = { increase: '增加支持', decrease: '減少支持', advance: '進階', maintain: '維持', load: '任務負荷', other: '其他' };
   const SAVE_ERR = { one_step_only: '減少支持一次只能調一級（例如只關掉一種方法，或示範只晚一步）。', no_change: '設定沒有改變。若要維持，請按「維持原設定」。', offline: '連不上網站，設定沒有存。', research_off: '還沒選學生代號。', teacher_required: '用班級代碼登入的平板不能調整支持設定。請老師用教師代號登入這台平板，或到教師備課頁調整。', not_your_student: '這位學生不是您班上的學生。' };
-  const classSettings = () => { const c = F.settings(L()); return Object.fromEntries(['support', 'mode', 'methods', 'video', 'tryFirst', 'lessonGoal', 'flow'].filter(k => c[k] !== undefined).map(k => [k, c[k]])); };
+  const classSettings = () => { const c = F.settings(L()); return Object.fromEntries(['support', 'mode', 'methods', 'video', 'tryFirst', 'lessonGoal', 'flow', ...Object.keys(F.aidLabels)].filter(k => c[k] !== undefined).map(k => [k, c[k]])); };
   function researchSupport() {
     if (!researchOn() || !type) return '';
     const m = settings.methods || ['mark', 'row', 'self'], on = v => m.includes(v) ? 'checked' : '';
@@ -1324,12 +1324,13 @@
       <label><input type="checkbox" id="tryFirstBox" ${settings.tryFirst ? 'checked' : ''}> 先試一次再看下一層提示</label>
       <label>這次做幾題<select id="goalCount"><option value="0">不限</option><option value="3">3 題</option><option value="5">5 題</option><option value="8">8 題</option><option value="10">10 題</option></select></label>
       ${P() ? '' : `<label>解題流程<select id="flowSel"><option value="seven">7 步完整</option><option value="three">3 步精簡</option></select></label>`}
+      ${F.aidForm(settings)}
       <label>主要理由（改設定時必填）<select id="reason"><option value="">請選擇</option>${REASONS.map(([k, t]) => `<option value="${k}">${t}</option>`).join('')}</select></label>
       <label>補充（60 字內，勿寫姓名）<input id="reasonNote" maxlength="60"></label>
-      <p class="subtle">減少支持一次只能調一級；朗讀、注音、字級等閱讀輔助不在這裡調整，全程保留。</p></fieldset>`;
+      <p class="subtle">減少支持一次只能調一級。手動朗讀鍵、注音、字級等閱讀輔助全程保留。</p></fieldset>`;
   }
   function researchFields() {
-    const out = { video: $('videoWhen').value, tryFirst: $('tryFirstBox').checked, lessonGoal: Number($('goalCount').value) };
+    const out = { ...F.readAids(), video: $('videoWhen').value, tryFirst: $('tryFirstBox').checked, lessonGoal: Number($('goalCount').value) };
     if (!P()) { out.methods = [['mMark', 'mark'], ['mRow', 'row'], ['mSelf', 'self']].filter(([id]) => $(id).checked).map(x => x[1]); if (!out.methods.length) out.methods = settings.methods || ['self']; out.flow = $('flowSel').value; }
     return out;
   }

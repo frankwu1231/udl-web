@@ -183,7 +183,7 @@
         solve: ctx => { const ps = pieces(ctx.problem, ctx.answers.cut || 'v'); ctx.answers.total = String(ps[0][0] * ps[0][1] + ps[1][0] * ps[1][1]); }, say: ex => { const ps = pieces(ex.problem, ex.answers.cut || 'v'); return `${ps[0][0] * ps[0][1]} 加 ${ps[1][0] * ps[1][1]}，等於 ${ps[0][0] * ps[0][1] + ps[1][0] * ps[1][1]}。`; } },
       { title: '寫單位', ids: ['unit'], hints: ['面積用什麼單位？', '不是公分，是……', '面積的單位是平方公分。'],
         think: '面積的單位是平方公分。', together: '一起想：面積的單位？',
-        figure: ctx => compFig(ctx, { cut: ctx.answers.cut }), answer: ctx => ctx.choice('unit', '面積用哪個單位？', [['cm2', '平方公分'], ['cm', '公分'], ['m', '公尺']]),
+        figure: ctx => ctx.hint(4) >= 2 ? `<div class="ac-unit-hint">${compFig(ctx, { cut: ctx.answers.cut })}<p class="figure-note" data-read>蓋滿裡面 → 平方公分</p></div>` : compFig(ctx, { cut: ctx.answers.cut }), answer: ctx => ctx.choice('unit', '面積用哪個單位？', [['cm2', '平方公分'], ['cm', '公分'], ['m', '公尺']]),
         check: ctx => !ctx.answers.unit ? { code: 'unit', msg: '選一個單位。' } : ctx.answers.unit === 'cm2' ? null : { code: 'unit', obs: 'unitLength', msg: '這是量長度的單位。面積用平方公分。' },
         solve: ctx => { ctx.answers.unit = 'cm2'; }, say: () => '面積的單位是平方公分。' }
     ],
