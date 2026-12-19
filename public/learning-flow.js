@@ -15,16 +15,20 @@
   // 第 40 版：先告訴老師這次實際會有哪些題，避免題數少時沒有「一起做」和複習。
   // 第 40 版第 1 輪複測後：自己挑戰題不會吃掉「老師示範」「一起做」那兩題
   const paperCount = (goal, { paperLast = 0, modeLadder = false } = {}) => goal > 0 ? Math.min(paperLast || 0, Math.max(0, goal - (modeLadder ? 2 : 0))) : 0;
-  function aidPlan(goal, { paperLast = 0, mixReview = 0, modeLadder = false }) {
+  // paper：這個活動有沒有自己挑戰題。bc：學生在研究 BC 階段（小老師取代分階段）。
+  function aidPlan(goal, { paperLast = 0, mixReview = 0, modeLadder = false }, { paper = true, bc = false, teacherPage = false } = {}) {
+    const note = teacherPage && modeLadder && paperLast && paper ? '研究 BC 階段由小老師取代分階段，自己挑戰會照設定的題數。' : '';
+    if (!paper) paperLast = 0;
+    if (bc) modeLadder = false;
     if (!goal || !(paperLast || mixReview)) return '';
     const normal = goal - paperCount(goal, { paperLast, modeLadder }), review = Math.min(mixReview, Math.floor(normal / 2));
-    const missing = modeLadder && normal < 3 ? (normal < 1 ? '沒有一般題可以示範' : normal < 2 ? '學生不會練到「一起做」和「自己做」' : '學生不會練到「自己做」') : '';
+    const missing = !normal ? (bc ? '沒有一般題，學生不會練到小老師' : '沒有一般題可以練習') : modeLadder && normal < 3 ? (normal < 2 ? '學生不會練到「一起做」和「自己做」' : '學生不會練到「自己做」') : '';
     const tips = [missing, mixReview && !review && '一般題不到 2 題，不會出現複習題'].filter(Boolean);
-    return `這次 ${goal} 題：一般題 ${normal} 題、自己挑戰 ${goal - normal} 題，另外複習最多 ${review} 題。` + (tips.length ? `${tips.join('；')}。建議增加題數，或把自己挑戰改少。` : '');
+    return (paper ? '' : '這個活動沒有自己挑戰題。') + `這次 ${goal} 題：一般題 ${normal} 題、自己挑戰 ${goal - normal} 題，另外複習最多 ${review} 題。` + (tips.length ? `${tips.join('；')}。建議增加題數，或把自己挑戰改少。` : '') + note;
   }
-  function bindAidPlan() {
+  function bindAidPlan(info) {
     const $ = id => document.getElementById(id), goal = $('lessonGoal') || $('goalCount'), ids = ['paperLast', 'mixReview', 'modeLadder'];
-    const draw = () => { if ($('aidPlan') && goal) $('aidPlan').textContent = aidPlan(Number(goal.value), readAids()); };
+    const draw = () => { if ($('aidPlan') && goal) $('aidPlan').textContent = aidPlan(Number(goal.value), readAids(), info); };
     [goal, ...ids.map($)].forEach(el => el?.addEventListener('change', draw)); draw();
   }
   const readAids = () => Object.fromEntries(Object.keys(aidLabels).map(k => {

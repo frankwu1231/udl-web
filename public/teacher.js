@@ -356,7 +356,7 @@
     if (!plugin) { $('flow').value = s.flow; $('labels').value = s.labels; }
     $('video').value = s.video || 'hint'; drawVideos(id);
     $('buddyWait').value = String(s.buddyWait || 60); $('attentionSec').value = String(s.attentionSec || 5);
-    $('mode').value = s.mode; $('goalKind').value = s.goalKind; $('rest').value = String(s.rest || 0); $('srlAsk').value = s.srlAsk || 'first'; $('lessonGoal').value = String(s.lessonGoal || 0); $('textSize').value = s.textSize || 'normal'; F.bindAidPlan();
+    $('mode').value = s.mode; $('goalKind').value = s.goalKind; $('rest').value = String(s.rest || 0); $('srlAsk').value = s.srlAsk || 'first'; $('lessonGoal').value = String(s.lessonGoal || 0); $('textSize').value = s.textSize || 'normal'; F.bindAidPlan({ paper: ['rectangle', 'square'].includes(id) || !!A.get(id)?.paper, teacherPage: true });
     document.querySelectorAll('[data-method]').forEach(e => e.onchange = () => { if (!document.querySelector('[data-method]:checked')) { e.checked = true; $('status').textContent = '至少要留一個方法。'; } });
     if (!plugin) {
       const flowNote = () => {

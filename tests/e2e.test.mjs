@@ -3610,3 +3610,71 @@ test('第 40 版複測：3-2 先判斷後改問要找什麼；手機上 2-3 兩�
   await teacher.evaluate(() => { const g = document.querySelector('#lessonGoal'); g.value = '3'; g.dispatchEvent(new Event('change', { bubbles: true })); });
   assert.match(await teacher.textContent('#aidPlan'), /這次 3 題：一般題 2 題、自己挑戰 1 題/); await teacher.close();
 });
+
+// ---------- 第 40 版第 2 輪複測修正 ----------
+const plain40 = (page, sel) => page.$eval(sel, el => { const c = el.cloneNode(true); c.querySelectorAll('rt,.say').forEach(x => x.remove()); return c.textContent; });
+async function showAll40(p) { for (let j = 0; j < 3; j++) { await p.page.click('#demo' + j); await p.next(); } }
+async function retry40(p) { await p.choose('reason', 'alone'); await p.choose('nextMethod', 'mark'); await p.page.click('#retry'); }
+
+test('第 40 版第 2 輪：重做老師示範題仍是示範、第幾題不變，看示範不算學生答對', { skip: skip || !distReady }, async () => {
+  const p = await student('mixAP', { lessonGoal: 2, paperLast: 2, mixReview: 0, modeLadder: true, buddy: false, fading: false }), { page } = p;
+  await p.start('mark', 'g3'); const first = await plain40(page, '.lesson-prompt');
+  for (let i = 0; i < 2; i++) {
+    await showAll40(p);
+    assert.match(await page.$eval('#app', e => e.textContent.replace(/\s/g, '')), /你看完老師的示範了/);
+    await retry40(p); assert.equal(await page.$('#restDialog[open], #lessonSummary'), null, '同一題重做不算完成兩題');
+    assert.ok(await page.$('.mode-demo'), '重做第 1 題仍是老師示範');
+    await p.start('mark', 'g3'); assert.equal(await plain40(page, '.lesson-prompt'), first);
+  }
+  await showAll40(p); await finish40(p); await p.start('mark', 'g3'); assert.ok(await page.$('.mode-together'), '換第 2 題才是一起做');
+  const done = (await read40(page)).filter(r => r.event === '整題完成');
+  assert.deepEqual(done.map(r => [r.mode, !!r.again, r.watched, r.steps, r.firstTry, r.goalMet, r.badges]), [['demo', true, true, 0, 0, false, ['done']], ['demo', true, true, 0, 0, false, ['done']], ['demo', false, true, 0, 0, false, ['done']]]);
+  await page.goto(base + '/portal.html'); await page.goto(base + '/seven.html?shape=mixAP'); await page.waitForSelector('#start'); assert.ok(await page.$('.mode-together'), '離開再回來，依不同題目還原階段');
+  assert.deepEqual(p.errors, []); await page.context().close();
+});
+
+test('第 40 版第 2 輪：題目組合說明分辨沒有挑戰題的活動與 BC 階段', { skip: skip || !distReady }, async () => {
+  await setup(); await publish({}); const page = await browser.newPage(); await page.goto(base + '/teacher.html'); await page.waitForSelector('#aidPlan', { state: 'attached' });
+  await page.click('[data-profile="mid"]'); await page.selectOption('#shape', 'compare');
+  assert.match(await page.textContent('#aidPlan'), /^這個活動沒有自己挑戰題。這次 5 題：一般題 5 題、自己挑戰 0 題/);
+  await page.selectOption('#shape', 'mixAP'); assert.match(await page.textContent('#aidPlan'), /^這次 5 題：一般題 3 題、自己挑戰 2 題.*研究 BC 階段/);
+  const bc = await page.evaluate(() => [3, 2].map(g => learningFlow.aidPlan(g, { paperLast: 2, mixReview: 2, modeLadder: true }, { bc: true })));
+  assert.match(bc[0], /一般題 1 題、自己挑戰 2 題，另外複習最多 0 題/); assert.doesNotMatch(bc[0], /一起做/); assert.match(bc[1], /一般題 0 題.*不會練到小老師/);
+  await page.close();
+});
+
+test('第 40 版第 2 輪：三種字級的示範手指都沿著邊走', { skip: skip || !distReady }, async () => {
+  for (const textSize of ['normal', 'large', 'xlarge']) {
+    const p = await student('samePerimeter', { textSize, video: 'always', difficulty: 'challenge', buddy: false }, { width: 390, height: 844 }), { page } = p;
+    const far = await page.evaluate(async () => {
+      const host = document.createElement('div'); document.querySelector('#app').append(host); let worst = 0, seen = 0, ended = false;
+      stepDemo.mount(host, { type: 'samePerimeter', step: 1, settings: {}, dims: [3, 2], scenes: areaActs.demoScenes(areaActs.get('samePerimeter'), 1, 'challenge', {}, null), onEvent: e => { if (e === 'end') ended = true; } }).play();
+      const z = document.querySelector('#app').getBoundingClientRect().width / document.querySelector('#app').offsetWidth;
+      const t0 = performance.now();
+      while (!ended && performance.now() - t0 < 20000 && seen < 60) {
+        await new Promise(r => setTimeout(r, 50));
+        const f = host.querySelector('.sd-finger'), on = [...host.querySelectorAll('.ac-side.on')].at(-1); if (!on || !f.classList.contains('show')) continue;
+        const a = f.getBoundingClientRect(), x = a.left + 10 * z, y = a.top + 4 * z, g = on.closest('g').getBoundingClientRect();
+        const boxes = [...on.closest('g').querySelectorAll('.ac-side')].map(e => e.getBoundingClientRect());
+        worst = Math.max(worst, Math.min(...boxes.map(b => Math.hypot(Math.max(b.left - x, 0, x - b.right), Math.max(b.top - y, 0, y - b.bottom))))); seen++;
+      }
+      return [worst, seen];
+    });
+    assert.ok(far[1] > 10, '有量到手指'); assert.ok(far[0] < 8, `${textSize} 手指離邊 ${far[0]} px`);
+    await page.context().close();
+  }
+});
+
+test('第 40 版第 2 輪：第一步答案不會蓋掉學習目標；影片自己按播放後拿掉提示', { skip: skip || !distReady }, async () => {
+  const p = await act('arMat', { mode: 'demo', buddy: false, fading: false, modeLadder: false }), { page } = p;
+  for (let j = 0; j < 5; j++) { await page.click('#demo' + j); await p.next(); }
+  assert.equal(await page.$('[data-choice="selfMet"]'), null, '不限目標就不問有沒有達到');
+  await finish40(p); const done = (await read40(page)).find(r => r.event === '整題完成'); assert.equal(done.goal, 'any'); assert.equal(done.goalMet, true);
+  assert.deepEqual(p.errors, []); await page.context().close();
+  const q = await student('rectangle', { demoFirst: true, video: 'always', buddy: false, fading: false }), v = q.page;
+  await v.route('**/api/lessons*', async route => { const r = await route.fetch(), d = await r.json(); d.config.rectangle.videos = { 0: 'blocked-demo' }; await route.fulfill({ response: r, json: d }); });
+  await v.reload(); await v.waitForSelector('#start');
+  await v.evaluate(() => { window.areaVideoSrc = async () => 'data:video/mp4;base64,AAAA'; HTMLMediaElement.prototype.play = () => Promise.reject(new DOMException('blocked', 'NotAllowedError')); Object.defineProperty(HTMLMediaElement.prototype, 'src', { configurable: true, set() {}, get() { return ''; } }); });
+  await q.start(); await v.waitForSelector('.video-blocked'); await v.$eval('.teacher-video video', e => e.dispatchEvent(new Event('play')));
+  assert.equal(await v.$('.video-blocked'), null); await v.context().close();
+});

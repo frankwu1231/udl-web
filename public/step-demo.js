@@ -105,12 +105,14 @@
     $('.sd-slow').onclick = () => { slow = !slow; $('.sd-slow').setAttribute('aria-pressed', String(slow)); onEvent(slow ? 'slow' : 'normal'); if (playing) play(at); };
 
     // 第 40 版：用 SVG 的實際座標定位，包含 A、B 圖形各自的平移與縮放。
+    // 第 40 版：大字、特大字用 zoom 放大整個學習區，螢幕上的距離要除以放大倍數。
+    const zoomOf = stage => stage.getBoundingClientRect().width / stage.offsetWidth || 1;
     function atSide(path, end, ms = 0) {
       const p = path.getPointAtLength(end ? path.getTotalLength() : 0).matrixTransform(path.getScreenCTM());
-      const stage = $('.sd-stage'), r = stage.getBoundingClientRect();
+      const stage = $('.sd-stage'), r = stage.getBoundingClientRect(), z = zoomOf(stage);
       finger.style.transition = ms ? `left ${ms}ms linear, top ${ms}ms linear` : 'none';
-      finger.style.left = (p.x - r.left - stage.clientLeft - 10) + 'px';
-      finger.style.top = (p.y - r.top - stage.clientTop - 4) + 'px';
+      finger.style.left = ((p.x - r.left) / z - stage.clientLeft - 10) + 'px';
+      finger.style.top = ((p.y - r.top) / z - stage.clientTop - 4) + 'px';
       finger.classList.add('show');
     }
     // 第 40 版：自己會換字幕、發聲的動作，先等這一段的開場句唸完，不切斷前一句。
@@ -169,8 +171,8 @@
       async point(sel, f = 1) {
         const el = typeof sel === 'string' ? body.querySelector(sel) : sel; if (!el) return;
         finger.style.transition = body.querySelector('.side-top') ? 'none' : '';
-        const r = el.getBoundingClientRect(), s = $('.sd-stage').getBoundingClientRect();
-        finger.style.left = (r.left - s.left + r.width / 2 - 10) + 'px'; finger.style.top = (r.top - s.top + r.height / 2 - 4) + 'px';
+        const r = el.getBoundingClientRect(), s = $('.sd-stage').getBoundingClientRect(), z = zoomOf($('.sd-stage'));
+        finger.style.left = ((r.left - s.left + r.width / 2) / z - 10) + 'px'; finger.style.top = ((r.top - s.top + r.height / 2) / z - 4) + 'px';
         finger.classList.add('show'); await pause(650 * f * k());
       },
       async tap(el) { await P.point(el); finger.classList.add('tap'); await pause(260 * k()); finger.classList.remove('tap'); },
@@ -191,21 +193,21 @@
       // 第 23 版：指向一整塊（例如圖形 A 的所有格子），並讓那一塊亮起來，不會指在兩塊中間
       async pointGroup(sel) {
         const list = P.els(sel); if (!list.length) return;
-        const rs = list.map(e => e.getBoundingClientRect()), s = $('.sd-stage').getBoundingClientRect();
+        const rs = list.map(e => e.getBoundingClientRect()), s = $('.sd-stage').getBoundingClientRect(), z = zoomOf($('.sd-stage'));
         const l = Math.min(...rs.map(r => r.left)), t = Math.min(...rs.map(r => r.top)), r = Math.max(...rs.map(r => r.right)), b = Math.max(...rs.map(r => r.bottom));
         body.querySelectorAll('.sd-focus').forEach(e => e.classList.remove('sd-focus')); list.forEach(e => e.classList.add('sd-focus'));
-        finger.style.left = ((l + r) / 2 - s.left - 10) + 'px'; finger.style.top = ((t + b) / 2 - s.top - 4) + 'px';
+        finger.style.left = (((l + r) / 2 - s.left) / z - 10) + 'px'; finger.style.top = (((t + b) / 2 - s.top) / z - 4) + 'px';
         finger.classList.add('show'); await pause(900 * k());
       },
       async pointAll(sel) { for (const el of body.querySelectorAll(sel)) await P.tap(el); },
       // 第 25 版：一個一個數到最後（不再只數到 4），每數一個就在旁邊標上數字；多的時候數快一點
       async countAll(sel) {
-        const list = P.els(sel), st = $('.sd-stage').getBoundingClientRect(), fast = list.length > 12;
+        const list = P.els(sel), st = $('.sd-stage').getBoundingClientRect(), z = zoomOf($('.sd-stage')), fast = list.length > 12;
         body.querySelectorAll('.sd-num').forEach(e => e.remove()); body.classList.add('sd-counting');
         for (let i = 0; i < list.length; i++) {
           const el = list[i]; await P.point(el, fast ? 0.45 : 0.7);
           const r = el.getBoundingClientRect(), n = document.createElement('span');
-          n.className = 'sd-num'; n.textContent = i + 1; n.style.left = (r.left - st.left + r.width / 2) + 'px'; n.style.top = (r.top - st.top + r.height / 2) + 'px';
+          n.className = 'sd-num'; n.textContent = i + 1; n.style.left = (r.left - st.left + r.width / 2) / z + 'px'; n.style.top = (r.top - st.top + r.height / 2) / z + 'px';
           body.appendChild(n); $('.sd-caption').dataset.count = i + 1;
         }
         await pause(500 * k());
