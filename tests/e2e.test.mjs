@@ -3278,7 +3278,7 @@ test('第 40 版：複習只取已指派的前面活動，面積周長輪流，�
 });
 
 test('第 40 版：八種紙本題的圖、答案與單位，沒有 paper 不替換，probe 不套四項', { skip: skip || !distReady }, async () => {
-  const settings = { lessonGoal: 2, paperLast: 2, mixReview: 2, modeLadder: true, demoFirst: true, buddy: false, fading: false };
+  const settings = { lessonGoal: 2, paperLast: 2, mixReview: 2, modeLadder: false, demoFirst: true, buddy: false, fading: false };   // 第 40 版第 1 輪後：開分階段時挑戰題會讓出前兩題，這裡只測紙本題
   await setup(); await publish(settings);
   const page = await browser.newPage(), errors = []; page.on('pageerror', e => errors.push(e.message));
   for (const id of ['tile','perimeter','mixAP','rectangle','square','inverse','composite','squareMeter']) {
@@ -3602,11 +3602,11 @@ test('第 40 版複測：3-2 先判斷後改問要找什麼；手機上 2-3 兩�
   const wide = await boxes(1024), phone = await boxes(390);
   assert.ok(wide.beside && wide.inside && phone.stacked && phone.inside); assert.ok(phone.size > wide.size * 1.2, '手機標籤變大');
   const plans = await page.evaluate(() => [[5, 2], [3, 2], [3, 1], [0, 2]].map(([g, paperLast]) => learningFlow.aidPlan(g, { paperLast, mixReview: 2, modeLadder: true })));
-  assert.match(plans[0], /一般題 3 題、自己挑戰 2 題，另外複習最多 1 題。$/); assert.match(plans[1], /一般題 1 題.*「一起做」和「自己做」.*不會出現複習題/);
+  assert.match(plans[0], /一般題 3 題、自己挑戰 2 題，另外複習最多 1 題。$/); assert.match(plans[1], /一般題 2 題、自己挑戰 1 題.*最多 1 題。學生不會練到「自己做」/);
   assert.match(plans[2], /一般題 2 題.*最多 1 題。學生不會練到「自己做」/); assert.equal(plans[3], '');
   await page.context().close();
   const teacher = await browser.newPage(); await teacher.goto(base + '/teacher.html'); await teacher.waitForSelector('#aidPlan', { state: 'attached' });
   await teacher.click('[data-profile="mid"]'); assert.match(await teacher.textContent('#aidPlan'), /這次 5 題：一般題 3 題/);
   await teacher.evaluate(() => { const g = document.querySelector('#lessonGoal'); g.value = '3'; g.dispatchEvent(new Event('change', { bubbles: true })); });
-  assert.match(await teacher.textContent('#aidPlan'), /這次 3 題：一般題 1 題/); await teacher.close();
+  assert.match(await teacher.textContent('#aidPlan'), /這次 3 題：一般題 2 題、自己挑戰 1 題/); await teacher.close();
 });

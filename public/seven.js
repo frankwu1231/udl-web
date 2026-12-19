@@ -36,7 +36,7 @@
   let run = freshRun(), paper = null, stageIndex = 0;
   const mode = () => separate() ? 'self' : (ladder() && ['demo', 'together'][stageIndex]) || settings.mode || 'self';
   const supportsPaper = id => ['rectangle', 'square'].includes(id) || !!ACT.get(id)?.paper;
-  const paperCount = () => supportsPaper(type) ? Math.min(settings.paperLast, settings.lessonGoal) : 0;
+  const paperCount = () => supportsPaper(type) ? F.paperCount(settings.lessonGoal, { paperLast: settings.paperLast, modeLadder: ladder() }) : 0;
   const scheduled = () => guided() && settings.lessonGoal > 0 && (paperCount() > 0 || settings.mixReview > 0);
   const extended = () => guided() && (scheduled() || settings.modeLadder || settings.demoFirst || settings.leastPrompt || settings.calcAid !== 'off');
   const unitNames = { cm: '公分', cm2: '平方公分', m: '公尺', m2: '平方公尺' };
