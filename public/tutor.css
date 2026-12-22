@@ -22,3 +22,5 @@ html.contrast .tutor-bubble,html.contrast .tutor-face{border-color:#000}
 body:has(.tutor.inline) main{padding-bottom:0}
 body:has(.tutor.inline) .lesson-controls{padding-right:0}
 @media(max-width:600px){.tutor.inline{margin:10px 16px 0}}
+.tutor-note{min-height:1.6em;margin-top:8px!important}
+@media(max-width:600px){.tutor-note{min-height:3.2em}}
