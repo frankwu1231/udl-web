@@ -560,10 +560,14 @@ await env.DB.prepare('INSERT INTO study_config (key,value_json,updated_at) VALUE
 // 第 41 版：第二年計分總表、轉換條件與同步探試要用的原始資料；計算在 public/study-y2.js
 async function studyY2(request,env,who){if(!isResearcher(who))return notResearcher(who);if(!env.DB)return json({error:'research_storage_unavailable'},503);
 const all=async sql=>(await env.DB.prepare(sql).all()).results;
-try{return json({now:Date.now(),roster:await teacherRoster(env),showAdvice:(await studyRules(env)).showAdvice,
+try{const rules=await studyRules(env),stored=new Map((await all("SELECT key, value_json AS v FROM study_config WHERE key LIKE 'setcheck:%'")).map(x=>[x.key.slice(9),JSON.parse(x.v).ok===true])),live=new Map();
+const assignments=await all('SELECT id, set_id AS setId, teacher, probe, phase, created_at AS createdAt FROM scenario_assignments ORDER BY created_at, id');
+// 第 41 版以前的指派沒有存檢查結果，用目前的判準檢查
+for(const a of assignments){if(!stored.has(a.id)&&!live.has(a.setId)){const row=await setRow(env,a.setId);live.set(a.setId,!!row&&checkScenarioSet(row.set,rules).ok);}a.setOk=stored.has(a.id)?stored.get(a.id):live.get(a.setId);}
+return json({now:Date.now(),roster:await teacherRoster(env),showAdvice:rules.showAdvice,
 phases:await all("SELECT participant AS teacher, phase, at FROM participant_phases WHERE kind = 'teacher' ORDER BY at, id"),
 sets:await all('SELECT id, title FROM scenario_sets ORDER BY created_at, id'),
-assignments:await all('SELECT id, set_id AS setId, teacher, probe, phase, created_at AS createdAt FROM scenario_assignments ORDER BY created_at, id'),
+assignments,
 scenarios:(await all("SELECT s.id AS setId, json_extract(c.value,'$.id') AS scenario, json_array_length(c.value,'$.sessions') AS sessions, json_extract(c.value,'$.accept') AS accept FROM scenario_sets s, json_each(s.set_json,'$.scenarios') c WHERE s.id IN (SELECT set_id FROM scenario_assignments)")).map(x=>({...x,accept:x.accept?JSON.parse(x.accept):[]})),
 decisions:await all('SELECT assignment_id AS assignment, scenario_id AS scenario, session_no AS sessionNo, direction, expected, ai_on AS aiOn, raw_viewed AS rawViewed, saved_at AS savedAt, active_ms AS activeMs, total_ms AS totalMs FROM scenario_decisions ORDER BY assignment_id, scenario_id, session_no')});}
 catch{return json({error:'research_storage_unavailable'},503);}}
@@ -590,11 +594,14 @@ await env.DB.prepare("UPDATE scenario_summaries SET text = ?, edited = ?, status
 if((await studyLock(env)).locked)return json({error:'experiment_locked'},409);if(!cur)return json({error:'not_generated'},409);
 await env.DB.prepare("UPDATE scenario_summaries SET status = 'draft', approved_at = NULL, approved_by = NULL WHERE set_id = ? AND scenario_id = ? AND up_to = ?").bind(b.set,c.id,b.upTo).run();return json({ok:true});}
 async function studyAssign(request,env,who){if(!isResearcher(who))return notResearcher(who);if(!sameOrigin(request))return json({error:'origin'},403);if(!env.DB)return json({error:'research_storage_unavailable'},503);
-const b=await readJson(request,512);if(!b||typeof b.setId!=='string'||!TEACHER_CODE.test(b.teacher)||!safeText(b.probe,20))return json({error:'invalid_input'},400);if(!await setRow(env,b.setId))return json({error:'unknown_set'},404);
+const b=await readJson(request,512);if(!b||typeof b.setId!=='string'||!TEACHER_CODE.test(b.teacher)||!safeText(b.probe,20))return json({error:'invalid_input'},400);const set=await setRow(env,b.setId);if(!set)return json({error:'unknown_set'},404);
 // 平衡輪替：同一位老師不重複使用同一組情境
 if(await env.DB.prepare('SELECT id FROM scenario_assignments WHERE teacher = ? AND set_id = ?').bind(b.teacher,b.setId).first())return json({error:'set_already_used'},409);
 const id='a_'+crypto.randomUUID().replaceAll('-','').slice(0,16),phase=await currentPhase(env,'teacher',b.teacher)||'';
-await env.DB.prepare('INSERT INTO scenario_assignments (id,set_id,teacher,probe,phase,created_at) VALUES (?,?,?,?,?,?)').bind(id,b.setId,b.teacher,b.probe,phase,Date.now()).run();return json({ok:true,id,phase});}
+await env.DB.prepare('INSERT INTO scenario_assignments (id,set_id,teacher,probe,phase,created_at) VALUES (?,?,?,?,?,?)').bind(id,b.setId,b.teacher,b.probe,phase,Date.now()).run();
+// 第 41 版：存下指派當時情境組合不合格，計分時一起看；之後改判準不影響這一次。沒存到也不擋指派，計分時改用當下的判準檢查
+try{const c=checkScenarioSet(set.set,await studyRules(env));await env.DB.prepare('INSERT INTO study_config (key,value_json,updated_at) VALUES (?,?,?)').bind('setcheck:'+id,JSON.stringify({ok:c.ok,problems:c.problems.slice(0,20)}),Date.now()).run();}catch{/* 見上 */}
+return json({ok:true,id,phase});}
 
 // 教師端：只看到已經輪到的節次；看不到應有方向
 async function myAssignment(env,who,id){if(!/^a_[a-f0-9]{16}$/.test(id))return null;const a=await env.DB.prepare('SELECT id, set_id AS setId, teacher, probe, phase FROM scenario_assignments WHERE id = ?').bind(id).first();if(!a||a.teacher!==who.ws)return null;const row=await setRow(env,a.setId);return row?{...a,set:row.set,title:row.title}:null;}

@@ -132,3 +132,25 @@ test('介入期誤切基線又馬上改回：開始日不變；中間有指派�
   const at = assignments => Y.analyze({ now: T0 + 17 * DAY, showAdvice: 0, roster: { list: roster }, phases, sets: [], scenarios: meta, assignments, decisions: [] }).sync.find(e => e.kind === 'start').at;
   assert.equal(at([]), T0); assert.equal(at([asg('z', 'T01', 16.005, 'baseline')]), T0 + 16.01 * DAY);
 });
+
+// ---------- Codex 第 2 輪交叉驗證找到的問題 ----------
+test('指派當時檢查不合格的情境組不列入', () => {
+  assert.equal(Y.scorePoint(asg('a', 'T01', 0, 'baseline', { setOk: false }), full('a', 0), meta).usable, false);
+  assert.equal(Y.scorePoint(asg('a', 'T01', 0, 'baseline', { setOk: true }), full('a', 0), meta).usable, true);
+});
+const flow = (now, ...l) => Y.analyze({ now: T0 + now * DAY, showAdvice: 0, roster: { list: roster }, phases: [...start, ...l.map(([phase, d]) => ({ teacher: 'T01', phase, at: T0 + d * DAY }))], sets: [], scenarios: meta, assignments: [], decisions: [] });
+const began = r => r.sync.find(e => e.kind === 'start' && e.teacher === 'T01')?.at;
+test('剛開始介入就誤切：維持期可以還原開始日；退回過基線分不出來，請主持人確認', () => {
+  let r = flow(15, ['intervention', 14], ['followup', 14.9], ['intervention', 14.91]); assert.equal(began(r), T0 + 14 * DAY); assert.deepEqual(plain(r.rows[0].warn), []);
+  r = flow(15, ['intervention', 14], ['baseline', 14.9], ['intervention', 14.91]); assert.equal(began(r), T0 + 14.91 * DAY); assert.match(r.rows[0].warn.join(), /確認開始日/);
+  r = flow(20, ['intervention', 14], ['baseline', 16], ['intervention', 16.01]); assert.equal(began(r), T0 + 14 * DAY); assert.equal(r.rows[0].warn.length, 0, '已經介入超過一天，再誤切基線不到一天，分得出來');
+});
+test('退回基線超過一天再重新介入：提醒主持人，不自動判定可以結束，也不列出早於開始日的結束', () => {
+  const back = [...start, ...[['intervention', 1], ['baseline', 20], ['intervention', 22]].map(([phase, d]) => ({ teacher: 'T01', phase, at: T0 + d * DAY }))];
+  const r = Y.analyze(study([2, 5, 9, 12, 16].map(d => ['T01', d, 'intervention', 3]), back, T0 + 22 * DAY, roster)), t = r.rows[0];
+  assert.match(t.warn.join(), /曾退回前一個階段/); assert.equal(t.ready, false); assert.equal(r.sync.some(e => e.kind === 'end'), false);
+});
+test('介入未滿 5 次時，寫的是還沒滿 5 次', () => {
+  const r = Y.analyze(study([1, 4, 8].map(d => ['T01', d, 'intervention', 3]), [...start, { teacher: 'T01', phase: 'intervention', at: T0 }], T0 + 9 * DAY, roster));
+  assert.equal(r.rows[0].checks[0].text, '介入 3／5 次，還沒滿 5 次');
+});

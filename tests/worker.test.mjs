@@ -870,5 +870,14 @@ test('第 41 版：情境組觸發節次檢查、教師名單、第二年計分�
   const y2=(await call('/api/study/y2',{user:owner})).data;
   assert.deepEqual(y2.scenarios.filter(s=>s.setId==='demo-y2@1').map(s=>[s.scenario,s.sessions,s.accept]),[['S1',7,[]],['S2',7,['advance']],['S3',7,[]],['S4',7,[]],['S5',7,[]]]);
   assert.deepEqual(y2.decisions.filter(d=>d.assignment===id).map(d=>[d.scenario,d.sessionNo,d.direction,d.expected,d.activeMs]),[['S1',1,'maintain','insufficient',4000]]);
-  assert.equal(y2.assignments.find(a=>a.id===id).phase,'baseline');assert.ok(y2.phases.some(p=>p.teacher==='T11'&&p.phase==='baseline'));
+  assert.equal(y2.assignments.find(a=>a.id===id).phase,'baseline');assert.equal(y2.assignments.find(a=>a.id===id).setOk,true);
+  // 指派當時就存下情境組合不合格；某一節題數不足也算不合格。之後改判準不影響已經指派的
+  const few={...structuredClone(good),version:'9'};few.scenarios[0].sessions[4].events=few.scenarios[0].sessions[4].events.slice(0,1);
+  assert.equal((await call('/api/study/scenarios',{method:'POST',user:owner,body:few})).data.check.ok,false);
+  const low=(await call('/api/study/assignments',{method:'POST',user:owner,body:{setId:few.id+'@9',teacher:'T11',probe:'P2'}})).data.id;
+  const okOf=async x=>(await call('/api/study/y2',{user:owner})).data.assignments.find(a=>a.id===x).setOk;
+  assert.equal(await okOf(low),false);
+  assert.equal((await call('/api/study/config',{method:'POST',user:owner,body:{rules:{minItems:10}}})).status,200);assert.equal(await okOf(id),true);assert.equal(await okOf(low),false);
+  await call('/api/study/config',{method:'POST',user:owner,body:{rules:{minItems:5}}});
+assert.ok(y2.phases.some(p=>p.teacher==='T11'&&p.phase==='baseline'));
 });

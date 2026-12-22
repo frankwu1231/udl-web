@@ -2,7 +2,7 @@
 // 第 41 版：第二年研究流程（跨教師多探試）。上半是純計算（tests/study-y2.test.mjs 直接測），下半畫研究管理頁的區塊。
 // 規則依 116 計畫書第二年：計分、階段轉換、同步探試。這裡只提示條件是否達到，要不要轉換由主持人看圖決定。
 (() => {
-  const DAY = 86400000, NEAR = 3; // 前後 3 天內算「同時探試」（看日期，不看時刻）
+  const DAY = 86400000, NEAR = 3, TZ = { timeZone: 'Asia/Taipei' }; // 前後 3 天內算「同時探試」（看日期，不看時刻）
   const dayNo = t => Math.floor((t + 8 * 3600000) / DAY), apart = (a, b) => Math.abs(dayNo(a) - dayNo(b)); // 臺灣日期
   const RULE = { baseN: 6, range: 25, prevN: 5, prevRun: 3, prevGiveUp: 9, endN: 5, endRate: 75, endRun: 3, maxN: 12, syncFirst: 3, perWeek: 2, followDays: [14, 21, 28] };
   const ADJ = ['increase', 'decrease', 'advance'], adj = d => ADJ.includes(d) || d === 'mixed';
@@ -30,7 +30,8 @@
     Object.assign(out, { needN: need.length, hits: need.filter(s => s.hit).length, rate: need.length ? need.filter(s => s.hit).length / need.length * 100 : null,
       keepN, keepRate: keepN ? keep.reduce((n, s) => n + s.keepHit, 0) / keepN * 100 : null, earlyRate: need.length ? need.filter(s => s.early).length / need.length * 100 : null,
       delayDone: late.length, delayOpen: need.length - late.length, delayMedian: median(late.map(s => s.delay)), activeMs: mean(out.scenarios.map(s => s.activeMs)), totalMs: mean(out.scenarios.map(s => s.totalMs)), rawN: decisions.filter(d => d.rawViewed).length });
-    if (!formal(out.scenarios, meta)) out.flags.push('情境組不符合正式探試的條件（練習用）');
+    // 指派當時的匯入檢查結果（題數、判準）也要合格；作答時存下的應有方向另外再看一次
+    if (a.setOk === false || !formal(out.scenarios, meta)) out.flags.push('情境組不符合正式探試的條件（練習用）');
     if (!a.phase) out.flags.push('指派時還沒設定研究階段');
     if (a.phase === 'baseline' ? decisions.some(d => d.aiOn) : a.phase && decisions.some(d => !d.aiOn)) out.flags.push('作答途中 AI 摘要的開關和這個階段不符');
     out.usable = !out.flags.length;
@@ -49,17 +50,35 @@
   }
 
   // ---------- 階段 ----------
+  const day = t => t ? new Date(t).toLocaleDateString('zh-TW', TZ) : '—';
+  const RANK = { baseline: 0, intervention: 1, followup: 2 };
   // 按錯的切換（一天內又改掉，中間也沒有指派探試）不算，連續相同的階段只留最早那一筆
+  // 一串連續的誤切：最後的階段在這一串裡更早就選過，中間又沒有退回更前面的階段，就從那時算起；
+  // 中間退回過更前面的階段（例如 基線→介入→基線→介入），分不出哪一次才是真的，從最後一次算起並放進 doubt 請主持人確認
   function history(data, t) {
-    const all = data.phases.filter(p => p.teacher === t), kept = all.filter((p, i) => { const n = all[i + 1]; return !n || n.at - p.at >= DAY || data.assignments.some(a => a.teacher === t && a.createdAt >= p.at && a.createdAt < n.at); });
-    return kept.filter((p, i) => !i || kept[i - 1].phase !== p.phase);
+    const all = data.phases.filter(p => p.teacher === t), out = [], brief = i => all[i + 1] && all[i + 1].at - all[i].at < DAY && !data.assignments.some(a => a.teacher === t && a.createdAt >= all[i].at && a.createdAt < all[i + 1].at);
+    out.doubt = [];
+    for (let i = 0; i < all.length; i++) {
+      let from = i; while (brief(i)) i++;
+      const last = all[i]; if (out.at(-1)?.phase === last.phase) continue;
+      let k = i; while (k > from && RANK[all[k - 1].phase] >= RANK[last.phase]) k--;
+      const first = all.slice(k, i + 1).find(p => p.phase === last.phase);
+      if (all.slice(from, k).some(p => p.phase === last.phase)) out.doubt.push(last.at);
+      out.push({ ...last, at: first.at });
+    }
+    return out;
   }
   const phaseAt = (data, t, at) => history(data, t).filter(p => p.at <= at).at(-1)?.phase || '';
   // 進入某階段的時間（退回前一階段後再進入，算後來那一次）
   function entered(data, t, phase) {
-    const h = history(data, t), rank = { baseline: 0, intervention: 1, followup: 2 }, now = h.at(-1)?.phase;
+    const h = history(data, t), rank = RANK, now = h.at(-1)?.phase;
     if (!now || rank[now] < rank[phase]) return null;
     let at = null; h.forEach((p, i) => { if (rank[p.phase] >= rank[phase] && (i === 0 || rank[h[i - 1].phase] < rank[phase])) at = p.at; }); return at;
+  }
+  // 計畫書沒有退回前一階段的設計；發生時日期沒有一定的算法，只提醒，不判定
+  function phaseWarn(data, t) {
+    const h = history(data, t), back = h.filter((p, i) => i && RANK[p.phase] < RANK[h[i - 1].phase]);
+    return [...back.map(p => `${day(p.at)} 曾退回前一個階段，條件和同步日期可能不準，請主持人看紀錄判斷`), ...h.doubt.map(at => `${day(at)} 前一天內切換過好幾次階段，請確認開始日`)];
   }
   const rise = l => l.at(-1) > l[0];
   function baselineCheck(points) {
@@ -92,7 +111,7 @@
     const active = data.roster.list.filter(t => t.role !== 'out').sort((a, b) => (a.role !== 'main') - (b.role !== 'main') || a.order - b.order);
     const rows = active.map(t => {
       const mine = finished.filter(p => p.teacher === t.teacher && p.usable), of = ph => mine.filter(p => p.phase === ph);
-      return { ...t, phase: phaseAt(data, t.teacher, data.now), baseline: of('baseline'), intervention: of('intervention'), followup: of('followup'), open: points.filter(p => p.teacher === t.teacher && !p.complete) };
+      return { ...t, phase: phaseAt(data, t.teacher, data.now), warn: phaseWarn(data, t.teacher), back: history(data, t.teacher).some((p, i, h) => i && RANK[p.phase] < RANK[h[i - 1].phase]), baseline: of('baseline'), intervention: of('intervention'), followup: of('followup'), open: points.filter(p => p.teacher === t.teacher && !p.complete) };
     });
     // 同步探試：開始的前 3 次；之後每次有人開始介入或達到結束條件
     const sync = [], near = (t, at) => {
@@ -103,7 +122,7 @@
       const at = rows.map(r => r.baseline[k]?.at).filter(Boolean);
       sync.push({ kind: 'first', k: k + 1, at: at.length ? Math.min(...at) : null, wide: at.length > 1 && apart(Math.max(...at), Math.min(...at)) > NEAR, who: rows.map(r => ({ teacher: r.teacher, state: r.baseline[k] ? 'done' : r.phase !== 'baseline' && r.phase !== '' ? 'none' : r.baseline.length === k && r.open.length ? 'open' : 'missing' })) });
     }
-    const events = rows.flatMap(r => [{ kind: 'start', teacher: r.teacher, at: entered(data, r.teacher, 'intervention') }, { kind: 'end', teacher: r.teacher, at: endCheck(r.intervention).at }]).filter(e => e.at).sort((a, b) => a.at - b.at);
+    const events = rows.flatMap(r => [{ kind: 'start', teacher: r.teacher, at: entered(data, r.teacher, 'intervention') }, { kind: 'end', teacher: r.teacher, at: r.back ? null : endCheck(r.intervention).at }]).filter(e => e.at).sort((a, b) => a.at - b.at);
     for (const e of events) sync.push({ ...e, who: rows.filter(r => r.teacher !== e.teacher && phaseAt(data, r.teacher, e.at) === 'baseline').map(r => ({ teacher: r.teacher, state: near(r.teacher, e.at), past: dayNo(data.now) > dayNo(e.at) + NEAR })) });
 
     const main = rows.filter(r => r.role === 'main');
@@ -118,12 +137,12 @@
         else if (r.role === 'main' && before.every(c => c.ok) && !r.ready) due.push('進入介入期前的連續探試');
         for (const e of sync) if (e.kind !== 'first') for (const w of e.who) if (w.teacher === r.teacher && ['missing', 'invalid'].includes(w.state) && !w.past) due.push(`同步探試（${e.teacher} ${e.kind === 'start' ? '開始介入' : '達到結束條件'}）`);
       } else if (r.phase === 'intervention') {
-        const end = endCheck(r.intervention); r.end = end; r.ready = end.met;
-        r.checks = [{ ok: end.met, text: end.met ? end.reason : `介入 ${end.n} 次；還沒連續 ${RULE.endRun} 次達 ${RULE.endRate}%，也未滿 ${RULE.maxN} 次` }];
+        const end = endCheck(r.intervention); r.end = end; r.ready = end.met && !r.back;
+        r.checks = [{ ok: end.met, text: end.met ? end.reason : end.n < RULE.endN ? `介入 ${end.n}／${RULE.endN} 次，還沒滿 ${RULE.endN} 次` : `介入 ${end.n} 次；還沒連續 ${RULE.endRun} 次達 ${RULE.endRate}%，也未滿 ${RULE.maxN} 次` }];
         if (!end.met && week < RULE.perWeek) due.push(`介入期探試（最近 7 天做了 ${week}／${RULE.perWeek} 次）`);
       } else if (r.phase === 'followup') {
         const weeks = followWeeks(r.intervention.at(-1)?.at || entered(data, r.teacher, 'followup'), r.followup, data.now);
-        r.checks = weeks.map(w => ({ ok: w.ok, text: `第 ${w.week} 週（${new Date(w.at).toLocaleDateString('zh-TW')} 前後 ${NEAR} 天）${w.missed ? '：沒有做到' : ''}` })); r.ready = weeks.every(w => w.ok); r.over = weeks.every(w => w.ok || w.missed);
+        r.checks = weeks.map(w => ({ ok: w.ok, text: `第 ${w.week} 週（${day(w.at)} 前後 ${NEAR} 天）${w.missed ? '：沒有做到' : ''}` })); r.ready = weeks.every(w => w.ok); r.over = weeks.every(w => w.ok || w.missed);
         for (const w of weeks) if (w.open) due.push(`維持期第 ${w.week} 週探試`);
       }
       r.checks = r.checks || []; r.due = due;
@@ -140,7 +159,6 @@
   // ---------- 畫面 ----------
   const $ = id => document.getElementById(id), ROLE = { main: '正式', standby: '候補', out: '退出' }, STATE = { done: '✓ 完成', open: '已指派，還沒做完', missing: '還沒安排', invalid: '做了，但不列入，要補做', late: '超過 3 天才完成', none: '—' };
   const n1 = v => v === null || v === undefined ? '—' : Math.round(v * 10) / 10, pct = v => v === null || v === undefined ? '—' : n1(v) + '%', min = v => v === null || v === undefined ? '—' : n1(v / 60000);
-  const day = t => t ? new Date(t).toLocaleDateString('zh-TW') : '—';
   const notFormal = new Set(); // 指派時檢查過、不符合正式探試條件的情境組（不再排給教師）
   async function draw(note = '') {
     const S = window.areaStudy, esc = S.esc, box = $('y2Section'); if (!box) return;
@@ -155,8 +173,8 @@
       <h3>參與教師名單</h3><details${r.rows.length ? '' : ' open'}><summary>設定正式、候補與介入順序</summary><p class="subtle">正式教師在介入前退出時：把他改成「退出」，把候補改成「正式」並填同一個順序。</p>
         ${table(['教師', '身分', '介入順序'], all.map(t => `<tr><td>${t}</td><td><select data-y2-role="${t}" aria-label="${t} 身分"><option value="">不參加</option>${Object.entries(ROLE).map(([k, v]) => `<option value="${k}"${who[t]?.role === k ? ' selected' : ''}>${v}</option>`).join('')}</select></td><td><input type="number" min="1" max="12" data-y2-order="${t}" aria-label="${t} 介入順序" value="${who[t]?.order || ''}"></td></tr>`))}
         <label>異動說明（可不填）<input id="y2Note" maxlength="100"></label> <button type="button" id="y2Save">儲存名單</button>
-        ${(data.roster.history || []).length ? `<details><summary>名單異動歷程</summary><ul>${[...data.roster.history].reverse().map(h => `<li>${esc(new Date(h.at).toLocaleString('zh-TW'))}　${h.list.map(t => `${esc(t.teacher)} ${ROLE[t.role]}${t.role === 'main' ? t.order : ''}`).join('、')}　${esc(h.note)}</li>`).join('')}</ul></details>` : ''}</details>
-      ${r.rows.length ? `<h3>轉換條件與現在該做的事</h3>${table(['教師', '目前階段', '基線平均／中位數', '條件', '結果', '現在該安排'], r.rows.map(t => `<tr data-y2-row="${t.teacher}"><td>${t.teacher}<br><small>${ROLE[t.role]}${t.role === 'main' ? '・第 ' + t.order + ' 位' : ''}</small></td><td>${esc(S.PHASE[t.phase] || '未設定')}</td><td>${pct(t.mean)}／${pct(t.median)}</td><td><ul class="y2-checks">${t.checks.map(mark).join('')}</ul></td><td>${t.role === 'standby' && t.phase === 'baseline' ? '候補，只做同步探試' : !t.phase ? '—' : t.phase === 'baseline' ? t.ready ? '<b>可以開始介入</b>' : '還不能開始介入' : t.phase === 'intervention' ? t.ready ? '<b>可以結束介入</b>' : '繼續介入' : t.ready ? '<b>維持期完成</b>' : t.over ? '<b>維持期結束，有缺次</b>' : '維持期'}</td><td>${t.due.map(esc).join('<br>') || '—'}${t.open.length ? `<br><small>還沒做完：${t.open.map(p => `${esc(p.probe)}（${p.done}／${p.total}）`).join('、')}</small>` : ''}</td></tr>`))}
+        ${(data.roster.history || []).length ? `<details><summary>名單異動歷程</summary><ul>${[...data.roster.history].reverse().map(h => `<li>${esc(new Date(h.at).toLocaleString('zh-TW', TZ))}　${h.list.map(t => `${esc(t.teacher)} ${ROLE[t.role]}${t.role === 'main' ? t.order : ''}`).join('、')}　${esc(h.note)}</li>`).join('')}</ul></details>` : ''}</details>
+      ${r.rows.length ? `<h3>轉換條件與現在該做的事</h3>${table(['教師', '目前階段', '基線平均／中位數', '條件', '結果', '現在該安排'], r.rows.map(t => `<tr data-y2-row="${t.teacher}"><td>${t.teacher}<br><small>${ROLE[t.role]}${t.role === 'main' ? '・第 ' + t.order + ' 位' : ''}</small></td><td>${esc(S.PHASE[t.phase] || '未設定')}</td><td>${pct(t.mean)}／${pct(t.median)}</td><td><ul class="y2-checks">${t.checks.map(mark).join('')}</ul>${t.warn.map(w => `<span class="warn">⚠️ ${esc(w)}</span>`).join('<br>')}</td><td>${t.role === 'standby' && t.phase === 'baseline' ? '候補，只做同步探試' : !t.phase ? '—' : t.phase === 'baseline' ? t.ready ? '<b>可以開始介入</b>' : '還不能開始介入' : t.phase === 'intervention' ? t.ready ? '<b>可以結束介入</b>' : '繼續介入' : t.ready ? '<b>維持期完成</b>' : t.over ? '<b>維持期結束，有缺次</b>' : '維持期'}</td><td>${t.due.map(esc).join('<br>') || '—'}${t.open.length ? `<br><small>還沒做完：${t.open.map(p => `${esc(p.probe)}（${p.done}／${p.total}）`).join('、')}</small>` : ''}</td></tr>`))}
       <h3>同步探試</h3><p class="subtle">前 3 次全體同時做；有人開始介入或達到結束條件時，還在基線期的教師（含候補）也要同時做。完成日在前後 3 天內都算同時；不列入計分的探試不算。</p>
       ${table(['時機', '日期', '其他教師'], r.sync.map(e => `<tr><td>${e.kind === 'first' ? `開始的第 ${e.k} 次` : `${e.teacher} ${e.kind === 'start' ? '開始介入' : '達到結束條件'}`}</td><td>${day(e.at)}${e.wide ? '<br><span class="warn">各教師相差超過 3 天</span>' : ''}</td><td>${e.who.map(w => `${w.teacher}：${w.state !== 'done' && w.past ? `<span class="warn">${w.state === 'late' ? STATE.late : w.state === 'invalid' ? '做了，但不列入' : '沒有做到'}</span>` : STATE[w.state]}`).join('<br>') || '沒有還在基線期的教師'}</td></tr>`))}
       <h3>一次指派給多位教師</h3><p class="subtle">已依輪替排好每位教師還沒用過的情境組，可以改。勾選的是現在該安排的教師。不符合正式探試條件的情境組不會指派出去；練習用的請到「情境探試」單獨指派。</p>
@@ -166,7 +184,7 @@
       ${r.finished.length ? table(['教師', '探試', '階段', '完成日', '規則一致回應率', '維持一致率', '提早調整', '延遲：完成／未完成', '延遲中位數（節）', '主動操作（分）', '總經過（分）', '備註'], [...r.finished].sort((a, b) => a.teacher.localeCompare(b.teacher) || a.at - b.at).map(p => `<tr><td>${esc(p.teacher)}</td><td>${esc(p.probe)}</td><td>${esc(S.PHASE[p.phase] || '未設定')}</td><td>${day(p.at)}</td><td><b>${pct(p.rate)}</b>（${p.hits}／${p.needN}）</td><td>${pct(p.keepRate)}</td><td>${pct(p.earlyRate)}</td><td>${p.delayDone}／${p.delayOpen}</td><td>${n1(p.delayMedian)}</td><td>${min(p.activeMs)}</td><td>${min(p.totalMs)}</td><td>${p.usable ? '' : `<span class="warn">不列入轉換條件：${p.flags.map(esc).join('；')}</span>`}${p.review.length ? `${p.usable ? '' : '<br>'}依計分手冊確認：${p.review.join('、')}` : ''}</td></tr>`)) : '<p>還沒有做完的探試。</p>'}
       ${Object.keys(conf).length ? `<h3>方向混淆表</h3><p class="subtle">需調整的情境看觸發節次那一次決定；維持的情境看每一個應維持的節次。不列入的探試不算。</p>${table(['應有方向＼教師方向', ...cols.map(c => S.DIRECTION[c])], ['increase', 'decrease', 'advance', 'maintain'].map(e => `<tr><td>${S.DIRECTION[e]}</td>${cols.map(c => `<td>${e === c ? '<b>' : ''}${conf[e]?.[c] || 0}${e === c ? '</b>' : ''}</td>`).join('')}</tr>`))}` : ''}
       <button type="button" id="y2Csv"${r.finished.length ? '' : ' disabled'}>下載計分總表 CSV</button> <button type="button" id="y2ScnCsv"${r.finished.length ? '' : ' disabled'}>下載每個情境的計分 CSV</button>`;
-    const today = new Date().toISOString().slice(0, 10), msg = t => { $('y2Msg').textContent = t; };
+    const today = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10), msg = t => { $('y2Msg').textContent = t; };
     $('y2Reload').onclick = () => draw('✓ 已重新計算');
     $('y2Save').onclick = async () => {
       const list = all.map(t => ({ teacher: t, role: box.querySelector(`[data-y2-role="${t}"]`).value, order: Number(box.querySelector(`[data-y2-order="${t}"]`).value || 0) })).filter(t => t.role);
