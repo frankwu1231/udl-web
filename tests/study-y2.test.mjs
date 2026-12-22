@@ -154,3 +154,12 @@ test('介入未滿 5 次時，寫的是還沒滿 5 次', () => {
   const r = Y.analyze(study([1, 4, 8].map(d => ['T01', d, 'intervention', 3]), [...start, { teacher: 'T01', phase: 'intervention', at: T0 }], T0 + 9 * DAY, roster));
   assert.equal(r.rows[0].checks[0].text, '介入 3／5 次，還沒滿 5 次');
 });
+test('前一位曾退回前一階段：下一位待主持人確認；維持期退回再切回，不自動判定完成', () => {
+  const back = [...start, ...[['intervention', 1], ['baseline', 20], ['intervention', 22]].map(([phase, d]) => ({ teacher: 'T01', phase, at: T0 + d * DAY }))];
+  const probes = [...['T01', 'T02'].flatMap(t => [0, 0.1, 0.2, 0.3, 0.4, 0.5].map(d => [t, d, 'baseline', 1])), ...[2, 5, 9, 12, 16].map(d => ['T01', d, 'intervention', 3])];
+  const second = ph => Y.analyze(study(probes, ph, T0 + 23 * DAY, roster)).rows[1];
+  assert.equal(second(back.slice(0, 4)).ready, true); assert.equal(second(back).ready, false); assert.match(second(back).checks.at(-1).text, /請主持人確認/);
+  const keep = [['intervention', 1], ['followup', 17], ['intervention', 40], ['followup', 44]].map(([phase, d]) => ({ teacher: 'T01', phase, at: T0 + d * DAY }));
+  const fin = ph => Y.analyze(study([...[2, 5, 9, 12, 16].map(d => ['T01', d, 'intervention', 3]), ...[30, 37, 44].map(d => ['T01', d, 'followup', 3])], [...start, ...ph], T0 + 45 * DAY, roster)).rows[0];
+  assert.equal(fin(keep.slice(0, 2)).ready, true); assert.equal(fin(keep).ready, false);
+});

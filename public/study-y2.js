@@ -87,6 +87,7 @@
   }
   function previousCheck(prev) {
     if (!prev) return [{ ok: true, text: '第一位，不用等前一位' }];
+    if (prev.back) return [{ ok: false, text: `${prev.teacher} 曾退回前一個階段，請主持人確認能不能開始` }];
     const n = prev.intervention.length, last = prev.intervention.slice(-RULE.prevRun).map(p => p.rate), mid = median(prev.baseline.map(p => p.rate));
     const above = mid !== null && last.length === RULE.prevRun && last.every(r => r > mid);
     if (n >= RULE.prevGiveUp && !above) return [{ ok: true, note: true, text: `${prev.teacher} 已介入 ${n} 次，最近 3 點仍沒有都高於基線中位數，可依預定時點開始（結果要說明）` }];
@@ -142,7 +143,7 @@
         if (!end.met && week < RULE.perWeek) due.push(`介入期探試（最近 7 天做了 ${week}／${RULE.perWeek} 次）`);
       } else if (r.phase === 'followup') {
         const weeks = followWeeks(r.intervention.at(-1)?.at || entered(data, r.teacher, 'followup'), r.followup, data.now);
-        r.checks = weeks.map(w => ({ ok: w.ok, text: `第 ${w.week} 週（${day(w.at)} 前後 ${NEAR} 天）${w.missed ? '：沒有做到' : ''}` })); r.ready = weeks.every(w => w.ok); r.over = weeks.every(w => w.ok || w.missed);
+        r.checks = weeks.map(w => ({ ok: w.ok, text: `第 ${w.week} 週（${day(w.at)} 前後 ${NEAR} 天）${w.missed ? '：沒有做到' : ''}` })); r.ready = !r.back && weeks.every(w => w.ok); r.over = !r.back && weeks.every(w => w.ok || w.missed);
         for (const w of weeks) if (w.open) due.push(`維持期第 ${w.week} 週探試`);
       }
       r.checks = r.checks || []; r.due = due;

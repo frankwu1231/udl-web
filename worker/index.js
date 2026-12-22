@@ -560,7 +560,7 @@ await env.DB.prepare('INSERT INTO study_config (key,value_json,updated_at) VALUE
 // 第 41 版：第二年計分總表、轉換條件與同步探試要用的原始資料；計算在 public/study-y2.js
 async function studyY2(request,env,who){if(!isResearcher(who))return notResearcher(who);if(!env.DB)return json({error:'research_storage_unavailable'},503);
 const all=async sql=>(await env.DB.prepare(sql).all()).results;
-try{const rules=await studyRules(env),stored=new Map((await all("SELECT key, value_json AS v FROM study_config WHERE key LIKE 'setcheck:%'")).map(x=>[x.key.slice(9),JSON.parse(x.v).ok===true])),live=new Map();
+try{const rules=await studyRules(env),stored=new Map((await all("SELECT key, value_json AS v FROM study_config WHERE key LIKE 'setcheck:%'")).flatMap(x=>{try{const ok=JSON.parse(x.v)?.ok;return typeof ok==='boolean'?[[x.key.slice(9),ok]]:[];}catch{return [];}})),live=new Map();
 const assignments=await all('SELECT id, set_id AS setId, teacher, probe, phase, created_at AS createdAt FROM scenario_assignments ORDER BY created_at, id');
 // 第 41 版以前的指派沒有存檢查結果，用目前的判準檢查
 for(const a of assignments){if(!stored.has(a.id)&&!live.has(a.setId)){const row=await setRow(env,a.setId);live.set(a.setId,!!row&&checkScenarioSet(row.set,rules).ok);}a.setOk=stored.has(a.id)?stored.get(a.id):live.get(a.setId);}
