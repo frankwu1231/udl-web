@@ -1325,6 +1325,7 @@ test('第 26 版第二階段：研究管理匯入情境並指派；教師逐節�
   const ctx = await browser.newContext({ acceptDownloads: true }), page = await ctx.newPage(), errors = []; page.on('pageerror', e => errors.push(e.message));
   await page.goto(base + '/study.html'); await page.waitForSelector('#setFile');
   await page.setInputFiles('#setFile', fileURLToPath(new URL('../scenarios/demo-set.json', import.meta.url)));
+  await page.click('#setForce'); // 第 41 版：不符合正式條件的情境組要再按一次才匯入
   await page.waitForFunction(() => document.querySelector('#asgSet option'));
   await page.selectOption('#asgTeacher', 'T03'); await page.fill('#asgProbe', 'P1'); await page.click('#asgSave');
   await page.waitForFunction(() => /已指派/.test(document.querySelector('#asgMsg')?.textContent || ''));
@@ -3811,4 +3812,50 @@ test('小老師小方：晚回來的話不會跑到下一步', { skip: skip || !
   // 沒回答就按上一步再回來，還是會問
   await page.click('#back'); await p.next(); assert.ok(await page.$('#tutorBubble:not([hidden]) [data-tutor]'));
   assert.deepEqual(p.errors, []); await page.context().close();
+});
+test('第 41 版：第二年研究管理：情境組檢查、教師名單、同步指派、計分總表；維持期名稱', { skip: skip || !distReady }, async () => {
+  await setup();
+  const ctx = await browser.newContext({ acceptDownloads: true }), page = await ctx.newPage(), errors = []; page.on('pageerror', e => errors.push(e.message));
+  await page.goto(base + '/study.html'); await page.waitForSelector('#y2Save', { state: 'attached' });
+  assert.doesNotMatch(await page.innerText('body'), /追蹤期/);
+  assert.equal(await page.locator('[data-phase-teacher="T04"] option[value=followup]').textContent(), '維持期');
+  // 不符合條件：先列出原因，不會直接匯入
+  await page.setInputFiles('#setFile', { name: 'bad.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ ...JSON.parse(fs.readFileSync(new URL('../scenarios/demo-set.json', import.meta.url), 'utf8')), id: 'y2bad' })) });
+  await page.waitForSelector('#setForce'); assert.match(await page.innerText('#setPre'), /S5：在第 6 節觸發/);
+  assert.equal(await page.evaluate(async () => (await (await fetch('/api/study/scenarios')).json()).sets.some(s => s.id === 'y2bad@1')), false);
+  await page.setInputFiles('#setFile', fileURLToPath(new URL('../scenarios/demo-y2-set.json', import.meta.url)));
+  await page.waitForFunction(() => /已匯入 demo-y2@1/.test(document.querySelector('#setMsg')?.textContent || '')); assert.match(await page.innerText('#setPre'), /符合正式探試的條件/);
+  // 名單
+  await page.waitForFunction(() => document.querySelector('[data-y2-role="T04"]')); await page.locator('#y2Section details').first().evaluate(d => { d.open = true; });
+  await page.selectOption('[data-y2-role="T04"]', 'main'); await page.click('#y2Save');
+  await page.waitForFunction(() => /沒有儲存/.test(document.querySelector('#y2Msg').textContent));
+  await page.fill('[data-y2-order="T04"]', '1'); await page.selectOption('[data-y2-role="T05"]', 'standby'); await page.click('#y2Save');
+  await page.waitForSelector('[data-y2-row="T05"]'); assert.match(await page.innerText('[data-y2-row="T04"]'), /先在上面設定研究階段/);
+  for (const t of ['T04', 'T05']) { await page.selectOption(`[data-phase-teacher="${t}"]`, 'baseline'); await page.waitForFunction(x => new RegExp(`${x} 切換到 基線期`).test(document.querySelector('#phaseMsg').textContent), t); }
+  await page.waitForFunction(() => document.querySelector('[data-y2-asg="T04"]')?.checked && document.querySelector('[data-y2-asg="T05"]')?.checked);
+  // 選到不符合正式條件的情境組（前一個測試匯入的 demo@1）：不指派，改排別組
+  if (await page.locator('[data-y2-set="T04"] option[value="demo@1"]').count()) {
+    await page.selectOption('[data-y2-set="T04"]', 'demo@1'); await page.click('#y2Assign');
+    await page.waitForFunction(() => /還沒有指派：demo@1 不符合/.test(document.querySelector('#y2Msg').textContent)); assert.equal(await page.locator('[data-y2-set="T04"] option[value="demo@1"]').count(), 0);
+  }
+  for (const t of ['T04', 'T05']) await page.selectOption(`[data-y2-set="${t}"]`, 'demo-y2@1');
+  await page.fill('#y2Probe', 'P1'); await page.click('#y2Assign');
+  await page.waitForFunction(() => /已指派 P1：T04、T05/.test(document.querySelector('#y2Msg').textContent)); assert.match(await page.innerText('[data-y2-row="T04"]'), /P1（0／35）/);
+  // T04 做完整份：S1 觸發節次就對、S2 晚一節、S3 提早調整、S5 都維持 → 25%
+  const tctx = await browser.newContext(), tp = await tctx.newPage(); await tp.goto(base + '/portal.html');
+  const statuses = await tp.evaluate(async () => {
+    const post = (u, b) => fetch(u, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) });
+    await post('/api/test-login', { username: 'test', password: 'e2e-pass', teacher: 'T04' });
+    const id = (await (await fetch('/api/scenario')).json()).assignments[0].id, change = { S1: { 3: { mode: 'demo' } }, S2: { 4: { support: 'faded' } }, S3: { 2: { mode: 'together' } } }, out = [];
+    for (const s of ['S1', 'S2', 'S3', 'S4', 'S5']) for (let n = 1; n <= 7; n++) { const c = change[s]?.[n]; out.push((await post(`/api/scenario/${id}/decide`, { scenario: s, sessionNo: n, decision: c ? 'change' : 'keep', ...(c ? { changes: c } : {}), reason: 'other', shownAt: Date.now() - 5000, activeMs: 3000, totalMs: 6000, aiWaitMs: 0 })).status); }
+    return out;
+  });
+  assert.ok(statuses.every(s => s === 200), JSON.stringify(statuses));
+  await page.click('#y2Reload'); await page.waitForFunction(() => /已重新計算/.test(document.querySelector('#y2Msg').textContent));
+  const text = await page.innerText('#y2Section'); assert.match(text, /25%（1／4）/); assert.match(text, /提早調整/); assert.match(text, /基線 1／6 點/); assert.match(text, /方向混淆表/);
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#y2Csv')]); const csv = fs.readFileSync(await dl.path(), 'utf8');
+  assert.match(csv, /"T04","P1","基線期","demo-y2@1"/); assert.match(csv, /"25","1","4","100","5","25","2","2","0.5"/);
+  if (process.env.SHOT) { await page.setViewportSize({ width: 1200, height: 900 }); await page.locator('#y2Section').screenshot({ path: process.env.SHOT }); }
+  assert.deepEqual(errors, []);
+  await ctx.close(); await tctx.close();
 });

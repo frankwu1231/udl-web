@@ -1,6 +1,7 @@
 // 第 26 版：產生「示範用」標準化紀錄情境組（模擬紀錄，依決策規則編製），格式和網站的研究紀錄一樣。
 // 正式探試請用第一年去識別化紀錄改編的情境；這一組只用來試網站與前導測試。
 // 用法：node scripts/make-demo-scenarios.mjs > scenarios/demo-set.json
+// 第 41 版：node scripts/make-demo-scenarios.mjs y2 > scenarios/demo-y2-set.json（符合正式探試條件：第 3、4 節觸發各 2 個、1 個維持）
 const STEPS = ['看題目', '點格子或操作圖形', '找底或第一個邊長', '找高或第二個邊長', '列算式', '計算並比一比', '寫單位'];
 const OBS = ['countShort', 'eqPerimeter', 'swapped', 'eqSum', 'unitLength', 'offByOne'];
 // 每節：items 完成題數、third 用到第 3 層提示的題數、firstOk 第一次就對的步驟比例（0～1）
@@ -39,4 +40,15 @@ const set = {
     { id: 'S5', title: '情境 5', act: 'rectangle', settings: { support: 'faded', mode: 'self' }, sessions: seven([...same(3, { items: 6, third: 2, firstOk: 0.7 }), ...same(4, { items: 6, third: 4, firstOk: 0.4 })]) }
   ]
 };
-process.stdout.write(JSON.stringify(set) + '\n');
+const mid = { items: 6, third: 2, firstOk: 0.7 }, low = { items: 6, third: 3, firstOk: 0.4 };
+const y2 = {
+  id: 'demo-y2', version: '1', title: '第二年示範情境組（模擬紀錄）',
+  scenarios: [
+    { id: 'S1', title: '情境 1', act: 'rectangle', settings: { support: 'full', mode: 'together' }, sessions: seven(same(7, low)) },
+    { id: 'S2', title: '情境 2', act: 'rectangle', settings: { support: 'full', mode: 'together' }, sessions: seven([mid, ...same(6, { items: 6, third: 0, firstOk: 0.6 })]) },
+    { id: 'S3', title: '情境 3', act: 'rectangle', settings: { support: 'faded', mode: 'self' }, sessions: seven([...same(2, mid), ...same(5, { items: 6, third: 0, firstOk: 0.9 })]) },
+    { id: 'S4', title: '情境 4', act: 'rectangle', settings: { support: 'full', mode: 'self' }, sessions: seven(same(7, mid)) },
+    { id: 'S5', title: '情境 5', act: 'rectangle', settings: { support: 'faded', mode: 'self' }, sessions: seven([mid, ...same(6, low)]) }
+  ]
+};
+process.stdout.write(JSON.stringify(process.argv[2] === 'y2' ? y2 : set) + '\n');
