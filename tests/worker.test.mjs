@@ -759,7 +759,7 @@ test('第 29 版：實驗參數鎖定（判準不能改、AI 工具和快照不�
   const login=async teacher=>(await call('/api/test-login',{method:'POST',body:{username:'test',password:'test-pass',teacher}})).headers.get('set-cookie').split(';')[0];
   const t11=await login('T11');
   assert.equal((await call('/api/study/lock',{cookie:t11})).status,403,'只有主持人');
-  const g=(await call('/api/study/lock',{user:owner})).data;assert.equal(g.lock.locked,false);assert.equal(g.current.provider,'deepseek');assert.equal(g.current.siteVersion,'v40');
+  const g=(await call('/api/study/lock',{user:owner})).data;assert.equal(g.lock.locked,false);assert.equal(g.current.provider,'deepseek');assert.equal(g.current.siteVersion,'v41');
   const locked=await call('/api/study/lock',{method:'POST',user:owner,body:{action:'lock',reason:'前導試做結束'}});
   assert.equal(locked.status,200);assert.equal(locked.data.lock.snapshot.model,'deepseek-flash');assert.equal(locked.data.lock.snapshot.rules.lowAcc,60);assert.deepEqual(Object.keys(locked.data.lock.snapshot.promptVersions),['hint','summary','tutor']);
   assert.equal((await call('/api/study/lock',{method:'POST',user:owner,body:{action:'lock'}})).status,409);
@@ -831,4 +831,44 @@ test('第 35 版：整數四則運算四份題組（加減、乘除、應用題�
   await call(`/api/probe/${st.data.run}/finish`,{method:'POST',cookie:t13,body:{reason:'done'}});
   const rows=(await call('/api/study/export?type=probeItems',{user:owner})).data.rows;
   assert.equal(rows.find(x=>x.run===st.data.run&&x.itemId===it.id).result.correct,true);
+});
+
+test('第 41 版：情境組觸發節次檢查、教師名單、第二年計分資料',async()=>{
+  const login=async teacher=>(await call('/api/test-login',{method:'POST',body:{username:'test',password:'test-pass',teacher}})).headers.get('set-cookie').split(';')[0];
+  const t11=await login('T11'),read=n=>JSON.parse(fs.readFileSync(new URL('../scenarios/'+n,import.meta.url),'utf8')),good=read('demo-y2-set.json');
+  // 只有研究人員能用
+  for(const p of ['/api/study/y2','/api/study/teachers','/api/study/scenario-check?set=x'])assert.equal((await call(p,{cookie:t11})).status,403,p);
+  // 符合條件的情境組；檢查不會存檔
+  const pre=(await call('/api/study/scenario-check',{method:'POST',user:owner,body:good})).data;
+  assert.equal(pre.exists,false);assert.deepEqual(pre.check.problems,[]);
+  assert.deepEqual(pre.check.scenarios.map(s=>[s.trigger,s.direction]),[[3,'increase'],[3,'decrease'],[4,'advance'],[null,''],[4,'increase']]);
+  assert.equal((await call('/api/study/scenario-check?set=demo-y2@1',{user:owner})).status,404);
+  const bad=(await call('/api/study/scenario-check',{method:'POST',user:owner,body:read('demo-set.json')})).data.check;
+  assert.equal(bad.ok,false);assert.ok(bad.problems.some(p=>/S5：在第 6 節觸發/.test(p)));
+  // 檔案寫的應有方向和規則不同、觸發後方向改變
+  const wrong=structuredClone(good);wrong.scenarios[0].expected=['insufficient','insufficient','increase','increase','maintain','increase','increase'];
+  assert.deepEqual((await call('/api/study/scenario-check',{method:'POST',user:owner,body:wrong})).data.check.problems,['S1：第 3 節觸發後，應有方向又改變','S1：檔案寫的應有方向和依判準算出來的不同']);
+  const accept=structuredClone(good);accept.scenarios[1].accept=['advance'];
+  assert.equal((await call('/api/study/scenario-check',{method:'POST',user:owner,body:{...accept,scenarios:accept.scenarios.map(s=>({...s,accept:['maintain']}))}})).status,400,'替代答案只能是調整方向');
+  assert.equal((await call('/api/study/scenarios',{method:'POST',user:owner,body:accept})).data.check.ok,true);
+  assert.equal((await call('/api/study/scenario-check?set=demo-y2@1',{user:owner})).data.check.ok,true);
+  // 名單：順序不能重複、正式教師要有順序；每次改都留歷程
+  const save=list=>call('/api/study/teachers',{method:'POST',user:owner,body:{list,note:'測試'}});
+  assert.equal((await save([{teacher:'T11',role:'main',order:1},{teacher:'T12',role:'main',order:1}])).status,400);
+  assert.equal((await save([{teacher:'T11',role:'main',order:0}])).status,400);
+  assert.equal((await save([{teacher:'T11',role:'main',order:1},{teacher:'T11',role:'standby',order:0}])).status,400);
+  assert.equal((await save([{teacher:'T11',role:'main',order:1},{teacher:'T12',role:'standby',order:5}])).status,200);
+  assert.equal((await save([{teacher:'T11',role:'out',order:1},{teacher:'T12',role:'main',order:1}])).status,200);
+  const roster=(await call('/api/study/teachers',{user:owner})).data;
+  assert.deepEqual(roster.list,[{teacher:'T11',role:'out',order:0},{teacher:'T12',role:'main',order:1}]);assert.equal(roster.history.length,2);assert.equal(roster.history[0].list[1].order,0);
+  // 名單不影響判準
+  assert.equal((await call('/api/study/config',{user:owner})).data.rules.minItems,5);
+  await call('/api/study/phases',{method:'POST',user:owner,body:{kind:'teacher',participant:'T11',phase:'baseline'}});
+  const id=(await call('/api/study/assignments',{method:'POST',user:owner,body:{setId:'demo-y2@1',teacher:'T11',probe:'P1'}})).data.id;
+  assert.equal((await call('/api/scenario/'+id+'/decide',{method:'POST',cookie:t11,body:{scenario:'S1',sessionNo:1,decision:'keep',reason:'other',shownAt:Date.now()-5000,activeMs:4000,totalMs:5000,aiWaitMs:0}})).status,200);
+  assert.doesNotMatch(JSON.stringify((await call('/api/scenario/'+id,{cookie:t11})).data),/accept|expected/,'教師看不到替代答案');
+  const y2=(await call('/api/study/y2',{user:owner})).data;
+  assert.deepEqual(y2.scenarios.filter(s=>s.setId==='demo-y2@1').map(s=>[s.scenario,s.sessions,s.accept]),[['S1',7,[]],['S2',7,['advance']],['S3',7,[]],['S4',7,[]],['S5',7,[]]]);
+  assert.deepEqual(y2.decisions.filter(d=>d.assignment===id).map(d=>[d.scenario,d.sessionNo,d.direction,d.expected,d.activeMs]),[['S1',1,'maintain','insufficient',4000]]);
+  assert.equal(y2.assignments.find(a=>a.id===id).phase,'baseline');assert.ok(y2.phases.some(p=>p.teacher==='T11'&&p.phase==='baseline'));
 });
