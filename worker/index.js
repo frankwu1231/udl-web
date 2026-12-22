@@ -180,6 +180,7 @@ if(url.pathname==='/api/study/lock')return studyLockRoute(request,env,who);
 if(url.pathname==='/api/study/phases')return request.method==='GET'||request.method==='POST'?studyPhases(request,env,who):json({error:'method'},405);
 if(url.pathname==='/api/study/direction')return request.method==='GET'?studyDirection(request,env,who):json({error:'method'},405);
 if(url.pathname==='/api/study/y3')return studyY3(request,env,who);
+if(url.pathname==='/api/study/y3-outside')return studyY3Outside(request,env,who);
 if(url.pathname==='/api/study/y3-events')return request.method==='GET'?studyY3Events(request,env,who):json({error:'method'},405);
 if(url.pathname==='/api/study/export')return request.method==='GET'?studyExport(request,env,who):json({error:'method'},405);
 if(url.pathname==='/api/study/scenarios')return request.method==='GET'||request.method==='POST'?studyScenarios(request,env,who):json({error:'method'},405);
@@ -816,3 +817,14 @@ async function studyY3Events(request,env,who){if(!isResearcher(who))return notRe
 try{const {results}=await env.DB.prepare("SELECT data_json FROM research_events WHERE workspace = ? AND student = ? AND sheet = '操作紀錄' AND session_no IS NOT NULL ORDER BY time, rid LIMIT ?").bind(ws,student,Y3_LIMIT+1).all();
 const rows=results.slice(0,Y3_LIMIT).map(r=>{try{const {time,sessionNo,sessionId,phase,event,mode,actId,cycle,step,correct,detail}=JSON.parse(r.data_json);return {time,sessionNo,sessionId,phase,event,mode,actId,cycle,step,correct,detail};}catch{return null;}}).filter(Boolean);
 return json({rows,truncated:results.length>Y3_LIMIT});}catch{return json({error:'research_storage_unavailable'},503);}}
+// 同時事件紀錄：GET 全部（含已刪除的，標 voidAt）；POST 新增一筆，或用 {void: 編號} 標記刪除
+const Y3_OUTSIDE=new Set(['class','home','tech','other']),Y3_AREA=new Set(['yes','no','unsure']);
+const realDay=d=>typeof d==='string'&&/^20\d\d-\d\d-\d\d$/.test(d)&&!Number.isNaN(Date.parse(d+'T00:00:00Z'))&&new Date(d+'T00:00:00Z').toISOString().slice(0,10)===d;
+async function studyY3Outside(request,env,who){if(!isResearcher(who))return notResearcher(who);if(!env.DB)return json({error:'research_storage_unavailable'},503);
+try{if(request.method==='GET'){const {results}=await env.DB.prepare('SELECT id, student, kind, from_day AS fromDay, to_day AS toDay, area, minutes, note, actor, at, void_at AS voidAt, void_by AS voidBy FROM y3_outside_events ORDER BY student, from_day, id LIMIT 5000').all();return json({rows:results});}
+if(request.method!=='POST')return json({error:'method'},405);if(!sameOrigin(request))return json({error:'origin'},403);const b=await readJson(request,2048),by=who.ws||who.role;if(!b||typeof b!=='object')return json({error:'invalid_input'},400);
+if(b.void!==undefined){if(!Number.isInteger(b.void))return json({error:'invalid_input'},400);const row=await env.DB.prepare('SELECT void_at AS v FROM y3_outside_events WHERE id = ?').bind(b.void).first();if(!row)return json({error:'not_found'},404);
+if(row.v==null)await env.DB.prepare('UPDATE y3_outside_events SET void_at = ?, void_by = ? WHERE id = ? AND void_at IS NULL').bind(Date.now(),by,b.void).run();return json({ok:true});}
+const note=typeof b.note==='string'?b.note.trim():'',minutes=b.minutes??null;
+if(typeof b.student!=='string'||!STUDENT_CODE.test(b.student)||!Y3_OUTSIDE.has(b.kind)||!Y3_AREA.has(b.area)||!realDay(b.fromDay)||!realDay(b.toDay)||b.toDay<b.fromDay||minutes!==null&&!whole(minutes,6000)||note.length>100||/[<>]/.test(note))return json({error:'invalid_input'},400);
+await env.DB.prepare('INSERT INTO y3_outside_events (student,kind,from_day,to_day,area,minutes,note,actor,at) VALUES (?,?,?,?,?,?,?,?,?)').bind(b.student,b.kind,b.fromDay,b.toDay,b.area,minutes,note,by,Date.now()).run();return json({ok:true});}catch{return json({error:'research_storage_unavailable'},503);}}

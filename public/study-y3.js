@@ -177,7 +177,11 @@
   function doseSummary(s) {
     return ['B', 'BC'].map(ph => { const l = s.dose.filter(d => d.phase === ph && !d.invalid); return { phase: ph, sessions: l.length, minutes: median(l.map(d => d.minutes)), items: median(l.map(d => d.items)), demo: median(l.map(d => d.demo)), independent: median(l.map(d => d.independent)), promptRate: median(l.filter(d => d.promptRate !== null).map(d => d.promptRate)) }; });
   }
-  window.areaY3 = { RULES, LEVELS, median, slope, runOf, stamp, doseOf, pointsOf, student, transition, followUp, scopeCheck, syncProbes, doseSummary, draw: null };
+  // 同時事件發生時，學生在哪些研究階段（跨階段就都列；開始研究以前是空的）
+  function phasesDuring(s, fromDay, toDay) {
+    return [...new Set(s.phases.filter((h, i) => day(h.at) <= toDay && (i === s.phases.length - 1 || day(s.phases[i + 1].at) > fromDay)).map(h => h.phase))];
+  }
+  window.areaY3 = { phasesDuring, RULES, LEVELS, median, slope, runOf, stamp, doseOf, pointsOf, student, transition, followUp, scopeCheck, syncProbes, doseSummary, draw: null };
 
   // ---------- 研究管理頁 ----------
   const box = typeof document === 'undefined' ? null : document.getElementById('y3Section'); if (!box) return;
@@ -185,7 +189,8 @@
   const PH = { A: 'A 基線', B: 'B 網站＋固定提示', BC: 'BC 加入小老師小方', maintain: '維持／類化期' }, STAGE = { demo: '示範', guided: '陪做', faded: '撤除' };
   const INVALID = { device: '設備或網路問題', unwell: '學生身體不適或情緒', interrupted: '課程中斷', other: '其他' };
   const v = x => x ?? '—', pc = x => x == null ? '—' : x + '%';
-  let list = [], turn = 0;
+  const KIND = { class: '原班教學', home: '家庭練習', tech: '其他科技支持', other: '其他' }, ABOUT = { yes: '有', no: '沒有', unsure: '不確定' };
+  let list = [], turn = 0, outside = [], openOutside = false;
 
   // 三位學生上下對齊同一條時間軸；同一階段的點連線，階段之間斷開
   function chart(s, from, to) {
@@ -195,7 +200,11 @@
     const lines = segs.slice(1).map((g, i) => { const m = (x(segs[i].l.at(-1).at) + x(g.l[0].at)) / 2; return `<line x1="${m}" x2="${m}" y1="${T - 6}" y2="${H - B}" class="y3-phase"/>`; }).join('');
     const label = segs.map(g => `<text x="${(x(g.l[0].at) + x(g.l.at(-1).at)) / 2}" y="${T - 12}" text-anchor="middle" class="y3-name">${g.ph === 'maintain' ? '維持' : g.ph}</text>`).join('');
     const marks = segs.map(g => `<polyline points="${g.l.map(p => `${x(p.at).toFixed(1)},${y(p.accuracy).toFixed(1)}`).join(' ')}" class="y3-line"/>` + g.l.map(p => `<g><circle cx="${x(p.at).toFixed(1)}" cy="${y(p.accuracy).toFixed(1)}" r="13" fill="transparent"/><circle cx="${x(p.at).toFixed(1)}" cy="${y(p.accuracy).toFixed(1)}" r="4.5" class="y3-dot"/><title>${esc(`${p.date}　${PH[p.phase]}\n首次提交正確率 ${p.accuracy}%`)}</title></g>`).join('')).join('');
-    return `<svg class="y3-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(s.code)} 首次提交正確率折線圖，數值在下方表格">${grid}<line x1="${L}" x2="${W - R}" y1="${y(0)}" y2="${y(0)}" class="y3-axis"/>${lines}${label}${marks}<text x="${x(from)}" y="${H - 6}">${day(from)}</text><text x="${x(to)}" y="${H - 6}" text-anchor="end">${to - from > 6 * DAY ? day(to) : ''}</text></svg>`;
+    const events = outside.filter(e => e.student === s.code && !e.voidAt && e.toDay >= day(from) && e.fromDay <= day(to)).map(e => {
+      const a = Math.max(L, x(Date.parse(e.fromDay + 'T00:00:00+08:00'))), b = Math.min(W - R, x(Date.parse(e.toDay + 'T00:00:00+08:00') + DAY));
+      return `<g><rect x="${a.toFixed(1)}" y="${y(0) + 3}" width="${Math.max(6, b - a).toFixed(1)}" height="6" rx="2" class="y3-event"/><title>${esc(`${e.fromDay}～${e.toDay}　${KIND[e.kind]}${e.note ? '：' + e.note : ''}`)}</title></g>`;
+    }).join('');
+    return `<svg class="y3-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(s.code)} 首次提交正確率折線圖，數值在下方表格">${grid}<line x1="${L}" x2="${W - R}" y1="${y(0)}" y2="${y(0)}" class="y3-axis"/>${lines}${label}${marks}${events}<text x="${x(from)}" y="${H - 6}">${day(from)}</text><text x="${x(to)}" y="${H - 6}" text-anchor="end">${to - from > 6 * DAY ? day(to) : ''}</text></svg>`;
   }
 
   const table = (head, rows) => `<div class="table-scroll"><table class="study-table"><thead><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${r.map(c => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
@@ -212,6 +221,30 @@
       <details><summary>探試資料點（${s.all.length} 次）</summary>${s.all.length ? table(['日期', '節', '歸屬階段', '首次提交正確率', '獨立完成步驟', '自行修正', '有效題數', '備註'], s.all.map(p => [p.date, v(p.no), esc(PH[p.phase]), pc(p.accuracy), pc(p.independent), p.errorSteps === 0 ? '無修正機會' : `${pc(p.selfCorrection)}（${v(p.corrected)}／${v(p.errorSteps)}）`, `${v(p.valid)}／${v(p.items)}`, esc([p.skip && '不列入：' + p.skip, p.stopped && `老師提早結束，${p.unanswered} 題沒作答（算錯）`, p.recorded && p.recorded !== p.phase && '施測時設定為 ' + (PH[p.recorded] || p.recorded)].filter(Boolean).join('；'))])) : ''}</details>
       <details><summary>每節教學劑量（${s.dose.length} 節）</summary>${s.dose.length ? table(['節', '日期', '階段', '教學分鐘', '最長停頓', '探試分鐘', '練習題數', '示範', '一起做', '自己做', '獨立完成', '教師提示', '每題提示率', '口語／手勢／示範／實物', '教師接手', '小方支持階段', '活動'], s.dose.map(d => [d.no + (d.invalid ? '（作廢）' : ''), d.date, esc(d.phase || '未設定'), d.minutes, d.idle, d.probeMinutes || '—', d.items, d.demo, d.together, d.self, d.independent, d.prompts, v(d.promptRate), Object.keys(LEVELS).map(k => d.level[k]).join('／'), d.takeovers, d.stages.map(x => STAGE[x] || esc(x)).join('、') || '—', acts(d.acts)]))
         + '<h4>B 和 BC 的劑量是不是一樣（每節中位數，不含作廢）</h4>' + table(['階段', '節數', '教學分鐘', '練習題數', '示範題數', '獨立完成題數', '每題提示率'], doseSummary(s).map(d => [d.phase, d.sessions, v(d.minutes), v(d.items), v(d.demo), v(d.independent), v(d.promptRate)])) : '<p>還沒有教學紀錄。</p>'}</details></div>`;
+  }
+
+  // 同時事件紀錄：一張表加一個表單
+  function outsideHtml() {
+    const rows = outside.filter(e => !e.voidAt && list.some(s => s.code === e.student));
+    return `<details id="y3Outside"${openOutside ? ' open' : ''}><summary>同時事件紀錄（${rows.length} 筆）</summary>
+      <p class="subtle">記下研究期間可能影響成績的事，解釋結果時參考。折線圖橫軸下方的灰色橫條就是這些事件。不要寫姓名。</p>
+      ${rows.length ? table(['學生', '日期', '類別', '和面積有關', '大約分鐘', '說明', '當時的階段', ''], rows.map(e => [esc(e.student), e.fromDay === e.toDay ? e.fromDay : `${e.fromDay}～${e.toDay}`, KIND[e.kind], ABOUT[e.area], v(e.minutes), esc(e.note), phasesDuring(list.find(s => s.code === e.student), e.fromDay, e.toDay).map(p => p === 'maintain' ? '維持' : p).join('、') || '—', `<button type="button" data-y3-void="${e.id}">刪除</button>`])) : ''}
+      <div class="study-grid"><label>學生<select id="y3oStudent">${list.map(s => `<option>${esc(s.code)}</option>`).join('')}</select></label>
+        <label>類別<select id="y3oKind">${Object.entries(KIND).map(([k, t]) => `<option value="${k}">${t}</option>`).join('')}</select></label>
+        <label>開始日期<input type="date" id="y3oFrom" value="${today()}"></label><label>結束日期<input type="date" id="y3oTo" value="${today()}"></label>
+        <label>和面積有關嗎<select id="y3oArea">${Object.entries(ABOUT).map(([k, t]) => `<option value="${k}">${t}</option>`).join('')}</select></label>
+        <label>大約幾分鐘（可不填）<input type="number" id="y3oMin" min="0" max="6000"></label>
+        <label>說明（100 字以內）<input id="y3oNote" maxlength="100" placeholder="例如：原班教到長方形面積"></label></div>
+      <button type="button" id="y3oAdd">新增一筆</button> <button type="button" id="y3oCsv">下載同時事件 CSV</button><p id="y3oMsg" class="msg" role="status"></p></details>`;
+  }
+  function bindOutside() {
+    const send = async (body, msg) => { try { await S.api('/api/study/y3-outside', body); openOutside = true; await draw(msg); } catch (e) { $('y3oMsg').textContent = e.message === 'invalid_input' ? '沒有存：請檢查日期（結束不能早於開始）、分鐘和說明。' : '沒有存成功，請再試一次。'; } };
+    $('y3Outside').ontoggle = () => { openOutside = $('y3Outside').open; };
+    $('y3oAdd').onclick = () => send({ student: $('y3oStudent').value, kind: $('y3oKind').value, fromDay: $('y3oFrom').value, toDay: $('y3oTo').value, area: $('y3oArea').value, minutes: $('y3oMin').value === '' ? null : Number($('y3oMin').value), note: $('y3oNote').value }, '✓ 已新增同時事件');
+    // 按兩次才刪除
+    box.querySelectorAll('[data-y3-void]').forEach(b => b.onclick = () => { if (b.dataset.sure) send({ void: Number(b.dataset.y3Void) }, '✓ 已刪除同時事件'); else { b.dataset.sure = '1'; b.textContent = '確定刪除'; } });
+    $('y3oCsv').onclick = () => S.download(`y3_outside_events_${today()}.csv`, S.toCsv([['編號', '學生', '開始日期', '結束日期', '類別', '和面積有關', '大約分鐘', '說明', '當時的階段', '記錄者', '記錄時間', '已刪除', '刪除時間'],
+      ...outside.filter(e => list.some(s => s.code === e.student)).map(e => [e.id, e.student, e.fromDay, e.toDay, KIND[e.kind], ABOUT[e.area], e.minutes ?? '', e.note, phasesDuring(list.find(s => s.code === e.student), e.fromDay, e.toDay).join('、'), e.actor, new Date(e.at).toISOString(), e.voidAt ? '是' : '', e.voidAt ? new Date(e.voidAt).toISOString() : ''])]));
   }
 
   async function draw(note = '') {
@@ -252,7 +285,8 @@
         return s;
       }));
     } catch { if (mine === turn) $('y3Out').textContent = '讀不到操作紀錄，請重新整理。'; return; }
-    if (mine !== turn) return; list = next;
+    let extra = null; try { extra = (await S.api('/api/study/y3-outside')).rows; } catch { /* 讀不到時其他部分照常顯示 */ }
+    if (mine !== turn) return; list = next; outside = extra || [];
     const times = list.flatMap(s => s.points.map(p => p.at)), from = Math.min(...times), to = Math.max(...times), sync = syncProbes(list);
     $('y3Out').innerHTML = `${table(['學生', '目前階段', 'A／B／BC／維持 資料點', '下一步'], list.map(s => { const t = transition(s, list); return [esc(s.code) + (s.role === 'standby' ? '（候補）' : ''), esc(PH[s.phase] || '未設定'), ['A', 'B', 'BC', 'maintain'].map(p => s.by[p].length).join('／'), !t.next ? (s.role === 'standby' ? '同步探試' : '維持探試與類化評量') : t.ready ? `<b class="y3-ok">✓ 可以轉入${esc(PH[t.next])}</b>` : `還差 ${t.checks.filter(c => !c.ok).length} 項條件`]; }))}
       <div class="actions"><button type="button" id="y3Points">下載探試資料點 CSV</button><button type="button" id="y3Dose">下載每節教學劑量 CSV</button></div>
@@ -263,8 +297,10 @@
         <li>獨立完成：自己做，沒有用提示、沒有看示範、沒有答錯，老師也沒有提示或接手的題目；加上數字和單位都對的「自己挑戰」題。</li>
         <li>每題提示率：教師提示次數（口語、手勢、示範、實物）除以練習題數。教師接手另外計。</li>
         <li>作廢的節次，不算接受過那個階段的教學。</li><li>老師提早結束的探試，沒作答的題目算錯，仍列入；不想列入請把那一節作廢。</li><li>作廢的節次、有效題數不足的探試，不列入轉換條件。</li></ul></details>
+      ${extra ? outsideHtml() : '<p class="warn">⚠️ 讀不到同時事件紀錄，請重新整理。</p>'}
       ${sync.length ? `<details><summary>各次轉期的同步探試</summary><p class="subtle">轉期時，還在基線期的學生和候補學生也要探試。表中是最接近轉期日的一次。</p>${table(['轉期', '日期', '還在基線期的學生'], sync.map(m => [`${esc(m.code)} 轉入 ${m.phase}`, m.date, m.others.map(o => `${esc(o.code)}：${o.date ? `${o.date}（差 ${o.days} 天）` : '沒有探試'}`).join('<br>') || '—']))}</details>` : ''}
       ${list.map(s => drawStudent(s, from, to)).join('')}`;
+    if (extra) bindOutside();
     $('y3Points').onclick = () => S.download(`y3_points_${today()}.csv`, S.toCsv([['學生', '身分', '類別', '日期', '節次', '歸屬階段', '施測時設定的階段', '題組', '複本', '列入分析', '不列入原因', '老師提早結束', '沒作答題數', '有效題數', '首次提交正確率(%)', '獨立完成步驟比例(%)', '曾出錯步驟數', '自行修正步驟數', '自行修正比例(%)', '分鐘'],
       ...list.flatMap(s => [['探試', s.all], ['類化', s.gen]].flatMap(([k, l]) => l.map(p => [s.code, s.role === 'standby' ? '候補' : '正式', k, p.date, p.no ?? '', p.phase, p.recorded, p.setId, p.formId, p.skip ? '否' : '是', p.skip, p.stopped ? '是' : '', p.unanswered, p.valid ?? '', p.accuracy ?? '', p.independent ?? '', p.errorSteps ?? '', p.corrected ?? '', p.errorSteps === 0 ? '無修正機會' : p.selfCorrection ?? '', p.minutes ?? ''])))]));
     $('y3Dose').onclick = () => S.download(`y3_dose_${today()}.csv`, S.toCsv([['學生', '節次', '日期', '階段', '本節作廢', '教學分鐘', '最長停頓分鐘', '探試分鐘', '練習題數', '示範題數', '一起做題數', '自己做題數', '獨立完成題數', '教師提示次數', '每題提示率', '口語', '手勢', '示範', '實物', '教師接手', '小方支持階段', '活動'],
