@@ -61,7 +61,14 @@ test('B 轉 BC：全距 10 以內，而且離上一位轉入至少 5 次探試�
 
 test('結束介入：BC 至少 5 點，而且最近連續 3 點達 80%', () => {
   const bc = vals => { const s = Y.student({ code: 'T01-S01', runs: seq(2, vals), events: range(1, vals.length).flatMap(n => lesson(n, 'BC')), history: hist(['BC', 1]) }); return Y.transition(s, [s]).ready; };
-  assert.equal(bc([80, 80, 80, 80]), false); assert.equal(bc([60, 70, 80, 80, 90]), true); assert.equal(bc([80, 80, 80, 70, 90]), false);
+  assert.equal(bc([80, 80, 80, 80]), false); assert.equal(bc([60, 70, 80, 80, 90]), true); assert.equal(bc([80, 80, 80, 70, 90]), false); assert.equal(bc([60, 70, 80, 80, 90, 70]), true, '達到以後多做一次變低，仍算達到');
+});
+
+test('退回前一階段要請主持人確認，下一位也不能自動判定；一天內改回來當成按錯', () => {
+  const h = (d, c = 'T01-S01') => [['A', 1, c], ['B', 7, c], ['A', 7 + d, c]], runs = seq(1, [20, 20, 20, 20, 20, 20]);
+  const next = d => { const s = Y.student({ code: 'T01-S01', runs, history: hist(...h(d)) }), b = Y.student({ code: 'T01-S02', runs, history: hist(['A', 1, 'T01-S02']) }); return [Y.transition(s, [s, b]), Y.transition(b, [s, b])]; };
+  const [self, second] = next(3); assert.equal(self.ready, false); assert.match(self.checks[0].text, /主持人確認/); assert.match(second.checks.at(-1).text, /T01-S01 曾退回/);
+  assert.equal(next(0.5)[0].ready, true);
 });
 
 test('教學劑量：扣掉探試、題數分類、教師提示與獨立完成', () => {

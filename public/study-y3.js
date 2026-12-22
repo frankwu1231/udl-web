@@ -90,9 +90,12 @@
     // 進入時間：按錯又改回較前面的階段時，前一次的進入不算
     const ORDER = ['A', 'B', 'BC', 'maintain'], entered = {};
     for (const h of phases) { const i = ORDER.indexOf(h.phase); ORDER.slice(i + 1).forEach(p => delete entered[p]); if (!entered[h.phase]) entered[h.phase] = h.at; }
+    // 申請書沒有退回前一階段的設計。一天內改回來當成按錯；超過一天就請主持人判斷，不自動下結論
+    const RANK = h => ORDER.indexOf(h.phase), back = phases.filter((h, i) => i && RANK(h) < RANK(phases[i - 1]) && h.at - phases[i - 1].at >= DAY);
     const enter = ph => entered[ph] || null;
     const s = { code, role, phase: phases.length ? phases.at(-1).phase : '', phases, dose, all, points, gen, by: { A: of('A'), B: of('B'), BC: of('BC'), maintain: of('maintain') }, enteredB: enter('B'), enteredBC: enter('BC'), enteredMaintain: enter('maintain'), warnings: [] };
-    s.median = median(s.by.A);
+    s.median = median(s.by.A); s.back = back.length > 0;
+    if (s.back) s.warnings.push(`${back.map(h => day(h.at)).join('、')} 曾退回前一個階段，轉換條件可能不準，請主持人看紀錄判斷。`);
     const lastBC = dose.filter(d => d.phase === 'BC').at(-1); s.lastBC = lastBC ? lastBC.coreTimes.at(-1) : null;
     if (!s.phase) s.warnings.push('還沒有設定研究階段，先當成基線期。');
     if (dose.some(d => !d.phase)) s.warnings.push(`第 ${dose.filter(d => !d.phase).map(d => d.no).join('、')} 節有練習紀錄，但那時沒有設定研究階段。`);
@@ -113,9 +116,12 @@
   function transition(s, others) {
     const phase = s.phase || 'A', formal = others.filter(o => o.role === 'formal'), i = formal.findIndex(o => o.code === s.code), prev = i > 0 ? formal[i - 1] : null, notes = [];
     if (s.role !== 'formal') return { next: '', checks: [], notes: ['候補學生：在研究開始時和各次轉期時一起做探試。'], ready: false };
+    const confirm = o => check(false, `${o.code} 曾退回前一個階段，請主持人確認能不能轉換`);
+    if (s.back) return { next: { A: 'B', B: 'BC', BC: 'maintain' }[phase] || '', checks: phase === 'maintain' ? [] : [confirm(s)], notes, ready: false };
     if (phase === 'A') {
       const checks = stable(s.by.A, RULES.aMin, RULES.aRange, '基線期');
-      if (prev) {
+      if (prev && prev.back) checks.push(confirm(prev));
+      else if (prev) {
         const b = prev.by.B, lastB = b.slice(-RULES.prevRun), better = prev.median !== null && lastB.length === RULES.prevRun && lastB.every(v => v > prev.median), n = prev.dose.filter(d => d.phase === 'B' && !d.invalid).length;
         const improved = b.length >= RULES.prevB && better, late = !better && n >= RULES.prevSessions;
         checks.push(check(improved || late, `前一位 ${prev.code} 至少 5 個 B 資料點（${b.length} 點），而且最近連續 3 點高於基線中位數 ${prev.median ?? '—'}（${better ? '有' : '還沒有'}）`));
@@ -131,7 +137,9 @@
       return { next: 'BC', checks, notes, ready: checks.every(c => c.ok) };
     }
     if (phase === 'BC') {
-      const l = s.by.BC.slice(-RULES.last), checks = [check(s.by.BC.length >= RULES.bcMin, `BC 階段至少 5 個資料點（現在 ${s.by.BC.length} 點）`), check(l.length === RULES.last && l.every(v => v >= RULES.bcTarget), `最近連續 3 點都達 80%（${l.join('、') || '還沒有資料點'}）`)];
+      // 第一次達到條件就算達到，之後多做的探試不會讓它變回「還沒」
+      const bc = s.by.BC, met = bc.findIndex((_, i) => i + 1 >= RULES.bcMin && bc.slice(i + 1 - RULES.last, i + 1).every(v => v >= RULES.bcTarget)) + 1;
+      const checks = [check(bc.length >= RULES.bcMin, `BC 階段至少 5 個資料點（現在 ${bc.length} 點）`), check(met > 0, met ? `第 ${met} 點時已連續 3 點達 80%（${bc.slice(met - RULES.last, met).join('、')}）` : `連續 3 點達 80%（最近：${bc.slice(-RULES.last).join('、') || '還沒有資料點'}）`)];
       return { next: 'maintain', checks, notes, ready: checks.every(c => c.ok) };
     }
     return { next: '', checks: [], notes, ready: false };
@@ -139,7 +147,9 @@
 
   // 維持期探試（BC 最後一節之後第 2、3、4 週）與類化評量次數
   function followUp(s, now = Date.now()) {
-    const weeks = s.lastBC && s.phase === 'maintain' ? RULES.maintainWeeks.map(w => { const due = s.lastBC + w * 7 * DAY, hit = s.points.find(p => p.phase === 'maintain' && Math.abs(p.at - due) <= 3.5 * DAY); return { week: w, due: day(due), done: hit ? hit.date : '', late: !hit && now > due + 3.5 * DAY }; }) : [];
+    // 用台灣日期算，預定日前後 3 天內，每次探試只配一週
+    const dayNo = ms => Math.floor((ms + 8 * 3600000) / DAY), NEAR = 3;
+    const weeks = s.lastBC && s.phase === 'maintain' ? RULES.maintainWeeks.map(w => { const due = s.lastBC + w * 7 * DAY, hit = s.points.find(p => p.phase === 'maintain' && Math.abs(dayNo(p.at) - dayNo(due)) <= NEAR); return { week: w, due: day(due), done: hit ? hit.date : '', late: !hit && dayNo(now) > dayNo(due) + NEAR }; }) : [];
     const count = ph => s.gen.filter(p => p.phase === ph && !p.skip).length;
     return { weeks, genA: count('A'), genM: count('maintain') };
   }

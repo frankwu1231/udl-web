@@ -5,7 +5,7 @@
   const DIRECTION = { increase: '增加支持', decrease: '減少支持', advance: '進階', maintain: '維持', load: '任務負荷', mixed: '有增有減', other: '其他', insufficient: '資料不足' };
   const REASONS = [['lowAccuracy', '答對率偏低'], ['manyHints', '提示用得多'], ['accurateButHints', '答對率高，但還靠提示'], ['independent', '已能獨立完成'], ['engagement', '情緒或專注'], ['taskLoad', '題量或流程負荷'], ['other', '其他']];
   const REASON = Object.fromEntries(REASONS);
-  const PHASE = { baseline: '基線期', intervention: '介入期', followup: '追蹤期', A: 'A 基線', B: 'B 介入', BC: 'BC 介入＋小老師小方', maintain: '維持期' };
+  const PHASE = { baseline: '基線期', intervention: '介入期', followup: '維持期', A: 'A 基線', B: 'B 介入', BC: 'BC 介入＋小老師小方', maintain: '維持期' };
   const aids = { judgeFirst: '先判斷面積或周長與單位', demoFirst: '第一次進入每一步先播示範', modeLadder: '第 1 題老師示範、第 2 題一起做，之後依教學階段練習', autoRead: '自動朗讀每一步的題目', leastPrompt: '我卡住了：依序給提示、看示範、請老師', paperLast: '最後幾題自己挑戰', mixReview: '插入前面單元的複習題', calcAid: '計算輔助' };
   const FIELD = { ...aids, support: '提示', mode: '教學階段', methods: '可用方法', video: '示範影片時機', tryFirst: '先試一次', lessonGoal: '題數', flow: '解題流程', to: '活動' };
   const VALUE = {
