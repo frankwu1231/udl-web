@@ -8,7 +8,7 @@ import vm from 'node:vm';
 const ctx = { window: {}, Date, Math, JSON, Set, Map, Number, String, Object, Array }; vm.createContext(ctx);
 vm.runInContext(fs.readFileSync(new URL('../public/study-y3.js', import.meta.url), 'utf8'), ctx);
 const Y = ctx.window.areaY3, plain = x => JSON.parse(JSON.stringify(x));
-const T0 = Date.parse('2027-03-01T09:00:00+08:00'), DAY = 86400000, MIN = 60000;
+const T0 = Date.parse('2026-03-01T09:00:00+08:00'), DAY = 86400000, MIN = 60000;
 const local = ms => new Date(ms + 8 * 3600000).toISOString().slice(0, 19).replace('T', ' ');
 const run = (n, acc, o = {}) => ({ id: 'p' + n, student: 'T01-S01', workspace: 'T01', setId: 'area@1', formId: 'F1', sessionNo: n, phase: '', status: 'done', startedAt: T0 + n * DAY, endedAt: T0 + n * DAY + 10 * MIN, summary: { firstSubmitAccuracy: acc, dataPoint: true, valid: 10, items: 10, independentStepRate: 50, errorSteps: 0, selfCorrected: 0, selfCorrectionRate: null, minutes: 10 }, ...o });
 const ev = (n, phase, min, event, x = {}, d = {}) => ({ sessionNo: n, sessionId: 's' + n, phase, time: local(T0 + n * DAY + min * MIN), event, mode: 'self', actId: 'rectangle', cycle: 1, detail: JSON.stringify(d), ...x });
@@ -69,6 +69,12 @@ test('退回前一階段要請主持人確認，下一位也不能自動判定�
   const next = d => { const s = Y.student({ code: 'T01-S01', runs, history: hist(...h(d)) }), b = Y.student({ code: 'T01-S02', runs, history: hist(['A', 1, 'T01-S02']) }); return [Y.transition(s, [s, b]), Y.transition(b, [s, b])]; };
   const [self, second] = next(3); assert.equal(self.ready, false); assert.match(self.checks[0].text, /主持人確認/); assert.match(second.checks.at(-1).text, /T01-S01 曾退回/);
   assert.equal(next(0.5)[0].ready, true);
+  // 重複送出同一階段，不會把退回變成按錯；按錯又改回來，進入時間用原來那一次
+  const dup = Y.student({ code: 'T01-S01', runs, history: hist(['A', 1], ['B', 7], ['B', 9], ['A', 9.5]) }); assert.equal(dup.back, true);
+  const slip = Y.student({ code: 'T01-S01', runs, history: hist(['B', 7], ['A', 9], ['B', 9.1]) }); assert.equal(slip.back, false); assert.equal(slip.enteredB, T0 + 7 * DAY - MIN);
+  // 別人退回過階段時，B 轉 BC 也要請主持人確認
+  const cur = Y.student({ code: 'T01-S02', runs: [run(1, 20), ...seq(3, [60, 60, 60, 60, 60])], events: range(2, 7).flatMap(n => lesson(n, 'B')), history: hist(['B', 2, 'T01-S02']) });
+  assert.equal(Y.transition(cur, [cur]).ready, true); assert.equal(Y.transition(cur, [dup, cur]).ready, false);
 });
 
 test('教學劑量：扣掉探試、題數分類、教師提示與獨立完成', () => {
@@ -83,12 +89,19 @@ test('教學劑量：扣掉探試、題數分類、教師提示與獨立完成',
   assert.equal(d.minutes, 20); assert.equal(d.probeMinutes, 10); assert.equal(d.items, 5); assert.equal(d.demo, 1); assert.equal(d.self, 4);
   assert.equal(d.independent, 2, '沒有提示的一題加自己挑戰一題；老師提示過的不算');
   assert.equal(d.prompts, 2); assert.equal(d.promptRate, 0.4); assert.deepEqual(d.level, { verbal: 0, gesture: 1, model: 0, handsOn: 1 }); assert.equal(d.takeovers, 1); assert.deepEqual(d.stages, ['demo']);
+  // 教學 30 分鐘，中間插入 5 分鐘探試：25 分鐘
+  const mid = plain(Y.doseOf([ev(1, 'B', 0, '步驟檢核'), ev(1, 'B', 5, '步驟檢核'), ev(1, 'B', 20, '步驟檢核'), ev(1, 'B', 30, '整題完成')], [], [run(1, 50, { startedAt: T0 + DAY + 10 * MIN, endedAt: T0 + DAY + 15 * MIN })]))[0];
+  assert.equal(mid.minutes, 25); assert.equal(mid.idle, 10);
+  // 教學後另做探試，之後只留下一筆打開頁面的紀錄：不算進教學時間
+  const tail = plain(Y.doseOf([ev(1, 'B', 0, '步驟檢核'), ev(1, 'B', 20, '整題完成'), ev(1, 'B', 45, '進入步驟')], [], [run(1, 50, { startedAt: T0 + DAY + 25 * MIN, endedAt: T0 + DAY + 35 * MIN })]))[0];
+  assert.equal(tail.minutes, 20);
   assert.equal(Y.doseOf([ev(1, 'B', 1, '進入步驟')], [], []).length, 0, '只打開頁面不算一節教學');
 });
 
 test('作廢的節次、有效題數不足不列入；沒有錯誤記為無修正機會', () => {
   const s = Y.student({ code: 'T01-S01', runs: [run(1, 20), run(2, 80), run(3, 50, { summary: { firstSubmitAccuracy: 50, dataPoint: false } }), run(4, null, { status: 'running', summary: {} })], sessions: [{ sessionNo: 2, invalidAt: 1, invalidReason: 'unwell' }] });
   assert.deepEqual(plain(s.all.map(p => p.skip)), ['', '本節作廢', '有效題數不足', '沒有做完']); assert.deepEqual(plain(s.by.A), [20]); assert.equal(s.points[0].selfCorrection, null);
+  const inv = Y.student({ code: 'T01-S01', runs: [run(3, 20)], events: lesson(2, 'B'), sessions: [{ sessionNo: 2, invalidAt: 1 }] }); assert.equal(inv.points[0].phase, 'A', '作廢的 B 節次不改變下一次探試的歸屬');
 });
 
 test('轉期的同步探試與活動範圍；按錯階段又改回來時，進入時間用後來那一次', () => {
@@ -113,7 +126,7 @@ test('名單 API：只有主持人能用，檢查格式並留歷程', { skip: !r
   assert.deepEqual((await call('/api/study/y3')).data.config, { students: [], sets: [], history: [] });
   assert.equal((await call('/api/study/y3', good)).status, 200);
   const cfg = (await call('/api/study/y3')).data.config; assert.deepEqual(cfg.students, good.students); assert.equal(cfg.history.length, 1);
-  for (const bad of [{ ...good, students: [good.students[0], good.students[0]] }, { ...good, students: [{ code: 'x', role: 'formal', ws: '' }] }, { ...good, sets: ['<b>'] }, { students: [null], sets: [] }, {}]) assert.equal((await call('/api/study/y3', bad)).status, 400);
+  for (const bad of [{ ...good, students: [good.students[0], good.students[0]] }, { ...good, students: [{ code: ['T01-S01'], role: 'formal', ws: '' }] }, { ...good, students: [{ code: 'x', role: 'formal', ws: '' }] }, { ...good, sets: ['<b>'] }, { students: [null], sets: [] }, {}]) assert.equal((await call('/api/study/y3', bad)).status, 400);
   assert.ok((await call('/api/study/y3', undefined, 'other@example.test')).status >= 401); assert.ok((await call('/api/study/y3-events?student=T01-S01&ws=T01', undefined, 'other@example.test')).status >= 401);
   assert.equal((await call('/api/study/y3-events?student=bad&ws=T01')).status, 400); assert.deepEqual((await call('/api/study/y3-events?student=T01-S01&ws=T01')).data, { rows: [], truncated: false });
 });
@@ -138,6 +151,9 @@ test('研究管理頁：第三年區塊顯示資料點、轉換條件與劑量',
   assert.match(text, /T01-S01\s+BC 加入小老師小方\s+7／5／5／0\s+✓ 可以轉入維持／類化期/); assert.match(text, /T01-S02\s+A 基線\s+10／0／0／0\s+✓ 可以轉入B/);
   assert.equal(await page.$$eval('#y3Out svg', l => l.length), 2); assert.equal(await page.$$eval('#y3Out svg:first-of-type .y3-dot', l => l.length), 27);
   const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#y3Dose')]); const csv = fs.readFileSync(await dl.path(), 'utf8'); assert.equal(csv.trim().split('\r\n').length, 12); assert.match(csv, /"教學分鐘"/);
+  // 切換階段後，第三年區塊跟著更新
+  await page.fill('#phaseStudent', 'T01-S02'); await page.selectOption('#phaseStudentSel', 'B'); await page.click('#phaseStudentSave');
+  await page.waitForFunction(() => /T01-S02\s+B 網站/.test(document.querySelector('#y3Out')?.innerText || ''));
   if (process.env.LAYOUT_SHOTS) { await page.$$eval('#y3Out details', l => l.forEach(d => { d.open = true; })); await (await page.$('#y3Section')).screenshot({ path: process.env.LAYOUT_SHOTS + '/y3.png' }); }
   await page.setViewportSize({ width: 390, height: 844 }); assert.ok(await page.$eval('#y3Section', e => e.scrollWidth - e.clientWidth) <= 1, '手機寬度沒有橫向捲動');
   assert.deepEqual(errors, []);

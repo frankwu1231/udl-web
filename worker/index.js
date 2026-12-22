@@ -803,7 +803,7 @@ async function tutorExport(env){const {results}=await env.DB.prepare('SELECT wor
 // 名單依進入介入的順序；存在 study_config 的 key「y3」，每次修改留歷程。遞補學生會在實驗期間發生，所以鎖定時仍可改
 async function studyY3Config(env){const row=await env.DB.prepare('SELECT value_json FROM study_config WHERE key = ?').bind('y3').first();const v=row?JSON.parse(row.value_json):{};return {students:v.students||[],sets:v.sets||[],history:v.history||[]};}
 function validY3(b){if(!b||typeof b!=='object'||!Array.isArray(b.students)||b.students.length>8||!Array.isArray(b.sets)||b.sets.length>20)return false;
-if(!b.students.every(s=>s&&typeof s==='object'&&STUDENT_CODE.test(s.code)&&['formal','standby'].includes(s.role)&&typeof s.ws==='string'&&s.ws.length<=80&&!/[<>]/.test(s.ws)))return false;
+if(!b.students.every(s=>s&&typeof s==='object'&&typeof s.code==='string'&&STUDENT_CODE.test(s.code)&&['formal','standby'].includes(s.role)&&typeof s.ws==='string'&&s.ws.length<=80&&!/[<>]/.test(s.ws)))return false;
 return new Set(b.students.map(s=>s.code)).size===b.students.length&&b.sets.every(x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,30}@[A-Za-z0-9._-]{1,20}$/.test(x))&&new Set(b.sets).size===b.sets.length;}
 async function studyY3(request,env,who){if(!isResearcher(who))return notResearcher(who);if(!env.DB)return json({error:'research_storage_unavailable'},503);
 try{if(request.method==='GET')return json({config:await studyY3Config(env)});if(request.method!=='POST')return json({error:'method'},405);if(!sameOrigin(request))return json({error:'origin'},403);

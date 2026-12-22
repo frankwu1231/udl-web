@@ -4,7 +4,7 @@
 (() => {
   // 申請書寫定的門檻
   const RULES = { aMin: 6, aRange: 20, bMin: 5, bRange: 10, bcMin: 5, bcTarget: 80, last: 3, prevB: 5, prevRun: 3, prevSessions: 9, bcGap: 5, bCeil: 90, maintainWeeks: [2, 3, 4], genMin: 2, scope: 3, probeMin: 15, lessonMin: 40 };
-  const DAY = 86400000;
+  const DAY = 86400000, MIN = 60000;
   // 真的有在教或練的紀錄；只是打開頁面不算教過
   const CORE = new Set(['步驟檢核', '整題完成', '獨立作答', '小方示範選擇', '小方陪做選擇']);
   // 和教學無關的紀錄，不算進教學時間
@@ -37,13 +37,11 @@
       const list = raw.map((e, i) => [e, i]).sort((a, b) => a[0].at - b[0].at || a[1] - b[1]).map(x => x[0]);
       const core = list.filter(e => CORE.has(e.event)); if (!core.length) continue;
       const probes = runs.filter(r => Number(r.sessionNo) === no);
-      // 教學時間：第一筆到最後一筆操作；中間隔著探試就切成兩段，沒有作答的那段（例如探試前只打開頁面）不算
-      const segs = []; let seg = null;
-      for (const e of list) {
-        if (!seg || probes.some(p => p.startedAt >= seg.end && p.startedAt <= e.at)) segs.push(seg = { start: e.at, end: e.at, core: false, gap: 0 });
-        seg.gap = Math.max(seg.gap, e.at - seg.end); seg.end = e.at; if (CORE.has(e.event)) seg.core = true;
-      }
-      const used = segs.filter(s => s.core);
+      // 教學時間：從教學開始到最後一筆操作，扣掉中間的探試。探試前只打開頁面、沒有作答的那段不算
+      const tests = probes.map(p => [p.startedAt, p.endedAt || p.startedAt + RULES.probeMin * MIN]), busy = (x, y) => tests.reduce((n, [p, q]) => n + Math.max(0, Math.min(y, q) - Math.max(x, p)), 0);
+      const lead = tests.filter(([p]) => p <= core[0].at).map(([, q]) => q), from = list.find(e => e.at >= Math.min(core[0].at, Math.max(0, ...lead))) || core[0];
+      const lastCore = core.at(-1).at; const tail = tests.filter(([p]) => p >= lastCore).map(([p]) => p), used = list.filter(e => e.at >= from.at && e.at <= Math.min(Infinity, ...tail));
+      const end = used.at(-1).at, idle = Math.max(0, ...used.slice(1).map((e, i) => e.at - used[i].at - busy(used[i].at, e.at)));
       const key = e => [e.sessionId || '', e.actId, e.cycle].join('|');
       const prompts = list.filter(e => e.event === '教師提示' || e.event === '實物操作'), takeovers = list.filter(e => e.event === '教師接手');
       const helped = new Set([...prompts, ...takeovers].map(key));
@@ -55,7 +53,7 @@
       const level = Object.fromEntries(Object.keys(LEVELS).map(k => [k, prompts.filter(e => k === 'handsOn' ? e.event === '實物操作' : e.event === '教師提示' && e.d.level === k).length]));
       const phases = [...new Set(core.map(e => e.phase || ''))];
       out.push({ no, at: core[0].at, date: day(core[0].at), phase: phases[0], mixed: phases.length > 1, invalid: s.invalidAt ? s.invalidReason || 'other' : '',
-        minutes: round1(used.reduce((n, x) => n + x.end - x.start, 0) / 60000), idle: round1(Math.max(0, ...used.map(x => x.gap)) / 60000),
+        minutes: round1((end - from.at - busy(from.at, end)) / MIN), idle: round1(idle / MIN),
         probeMinutes: round1(probes.filter(p => p.endedAt).reduce((n, p) => n + p.endedAt - p.startedAt, 0) / 60000),
         items, demo: demo.length, together: done.length - demo.length - self.length, self: self.length + paper.length, independent: alone,
         prompts: prompts.length, promptRate: items ? Math.round(prompts.length / items * 100) / 100 : null, level, takeovers: takeovers.length,
@@ -72,26 +70,30 @@
       const no = r.sessionNo == null ? null : Number(r.sessionNo), m = r.summary || {};
       let before = '';
       for (const s of dose) {
+        if (s.invalid) continue;   // 作廢的節次不算接受過那個階段的教學
         const past = no !== null && s.no !== no ? s.no < no : s.coreTimes.some(t => t < r.startedAt);
         if (past && ['B', 'BC'].includes(s.phase)) before = s.phase;
       }
       const phase = r.phase === 'maintain' ? 'maintain' : before || 'A';
       const skip = r.status === 'running' ? '沒有做完' : no !== null && bad.has(no) ? '本節作廢' : !m.dataPoint || m.firstSubmitAccuracy == null ? '有效題數不足' : '';
-      return { id: r.id, setId: r.setId, formId: r.formId, no, at: r.startedAt, date: day(r.startedAt), phase, recorded: r.phase || '', skip, stopped: r.status === 'stopped', valid: m.valid ?? null, items: m.items ?? null,
+      return { id: r.id, setId: r.setId, formId: r.formId, no, at: r.startedAt, date: day(r.startedAt), phase, recorded: r.phase || '', skip, stopped: r.status === 'stopped', unanswered: m.unanswered ?? 0, valid: m.valid ?? null, items: m.items ?? null,
         accuracy: m.firstSubmitAccuracy ?? null, independent: m.independentStepRate ?? null, errorSteps: m.errorSteps ?? null, corrected: m.selfCorrected ?? null, selfCorrection: m.errorSteps ? m.selfCorrectionRate : null, minutes: m.minutes ?? null };
     });
   }
 
+  // 階段歷程：重複送出同一階段只留最早那筆；不到一天就改掉的當成按錯，不算
+  const merge = l => l.filter((h, i) => !i || h.phase !== l[i - 1].phase), tidy = l => { const m = merge(l); return merge(m.filter((h, i) => i === m.length - 1 || m[i + 1].at - h.at >= DAY)); };
+
   // ---------- 一位學生 ----------
   function student({ code, role = 'formal', runs = [], genRuns = [], sessions = [], events = [], history = [] }) {
-    const phases = history.filter(h => h.kind === 'student' && h.participant === code).sort((a, b) => a.at - b.at);
+    const phases = tidy(history.filter(h => h.kind === 'student' && h.participant === code).sort((a, b) => a.at - b.at));
     const dose = doseOf(events, sessions, [...runs, ...genRuns]), all = pointsOf(runs, dose, sessions), gen = pointsOf(genRuns, dose, sessions);
     const points = all.filter(p => !p.skip), of = ph => points.filter(p => p.phase === ph).map(p => p.accuracy);
     // 進入時間：按錯又改回較前面的階段時，前一次的進入不算
     const ORDER = ['A', 'B', 'BC', 'maintain'], entered = {};
     for (const h of phases) { const i = ORDER.indexOf(h.phase); ORDER.slice(i + 1).forEach(p => delete entered[p]); if (!entered[h.phase]) entered[h.phase] = h.at; }
     // 申請書沒有退回前一階段的設計。一天內改回來當成按錯；超過一天就請主持人判斷，不自動下結論
-    const RANK = h => ORDER.indexOf(h.phase), back = phases.filter((h, i) => i && RANK(h) < RANK(phases[i - 1]) && h.at - phases[i - 1].at >= DAY);
+    const RANK = h => ORDER.indexOf(h.phase), back = phases.filter((h, i) => i && RANK(h) < RANK(phases[i - 1]));
     const enter = ph => entered[ph] || null;
     const s = { code, role, phase: phases.length ? phases.at(-1).phase : '', phases, dose, all, points, gen, by: { A: of('A'), B: of('B'), BC: of('BC'), maintain: of('maintain') }, enteredB: enter('B'), enteredBC: enter('BC'), enteredMaintain: enter('maintain'), warnings: [] };
     s.median = median(s.by.A); s.back = back.length > 0;
@@ -132,6 +134,7 @@
     if (phase === 'B') {
       const checks = stable(s.by.B, RULES.bMin, RULES.bRange, 'B 階段');
       const entered = formal.filter(o => o.code !== s.code && o.enteredBC).sort((a, b) => b.enteredBC - a.enteredBC)[0];
+      const unsure = formal.filter(o => o.code !== s.code && o.back); checks.push(...unsure.map(confirm));
       if (entered) { const n = s.points.filter(p => p.at > entered.enteredBC).length; checks.push(check(n >= RULES.bcGap, `距離 ${entered.code} 轉入 BC 至少 5 次探試（${s.code} 之後做了 ${n} 次）`)); }
       if (runOf(s.by.B, RULES.last, v => v >= RULES.bCeil)) notes.push('B 階段已經連續 3 點達 90%：BC 階段改以獨立完成、自行修正和教師提示的變化為分析重點。');
       return { next: 'BC', checks, notes, ready: checks.every(c => c.ok) };
@@ -172,7 +175,7 @@
   function doseSummary(s) {
     return ['B', 'BC'].map(ph => { const l = s.dose.filter(d => d.phase === ph && !d.invalid); return { phase: ph, sessions: l.length, minutes: median(l.map(d => d.minutes)), items: median(l.map(d => d.items)), demo: median(l.map(d => d.demo)), independent: median(l.map(d => d.independent)), promptRate: median(l.filter(d => d.promptRate !== null).map(d => d.promptRate)) }; });
   }
-  window.areaY3 = { RULES, LEVELS, median, slope, runOf, stamp, doseOf, pointsOf, student, transition, followUp, scopeCheck, syncProbes, doseSummary };
+  window.areaY3 = { RULES, LEVELS, median, slope, runOf, stamp, doseOf, pointsOf, student, transition, followUp, scopeCheck, syncProbes, doseSummary, draw: null };
 
   // ---------- 研究管理頁 ----------
   const box = typeof document === 'undefined' ? null : document.getElementById('y3Section'); if (!box) return;
@@ -180,7 +183,7 @@
   const PH = { A: 'A 基線', B: 'B 網站＋固定提示', BC: 'BC 加入小老師小方', maintain: '維持／類化期' }, STAGE = { demo: '示範', guided: '陪做', faded: '撤除' };
   const INVALID = { device: '設備或網路問題', unwell: '學生身體不適或情緒', interrupted: '課程中斷', other: '其他' };
   const v = x => x ?? '—', pc = x => x == null ? '—' : x + '%';
-  let list = [];
+  let list = [], turn = 0;
 
   // 三位學生上下對齊同一條時間軸；同一階段的點連線，階段之間斷開
   function chart(s, from, to) {
@@ -204,17 +207,19 @@
     return `<div class="scn-panel"><h3>${esc(s.code)}${s.role === 'standby' ? '（候補）' : ''}　${esc(PH[s.phase] || '未設定階段')}</h3>
       ${s.warnings.map(w => `<p class="warn">⚠️ ${esc(w)}</p>`).join('')}${s.points.length ? chart(s, from, to) : '<p>還沒有探試資料點。</p>'}
       ${checks}${t.notes.map(n => `<p>${esc(n)}</p>`).join('')}${weeks}<p>類化評量：基線期 ${f.genA}／2 次，維持／類化期 ${f.genM}／2 次。</p>${scope}
-      <details><summary>探試資料點（${s.all.length} 次）</summary>${s.all.length ? table(['日期', '節', '歸屬階段', '首次提交正確率', '獨立完成步驟', '自行修正', '有效題數', '備註'], s.all.map(p => [p.date, v(p.no), esc(PH[p.phase]), pc(p.accuracy), pc(p.independent), p.errorSteps === 0 ? '無修正機會' : `${pc(p.selfCorrection)}（${v(p.corrected)}／${v(p.errorSteps)}）`, `${v(p.valid)}／${v(p.items)}`, esc([p.skip && '不列入：' + p.skip, p.stopped && '老師提早結束', p.recorded && p.recorded !== p.phase && '施測時設定為 ' + (PH[p.recorded] || p.recorded)].filter(Boolean).join('；'))])) : ''}</details>
+      <details><summary>探試資料點（${s.all.length} 次）</summary>${s.all.length ? table(['日期', '節', '歸屬階段', '首次提交正確率', '獨立完成步驟', '自行修正', '有效題數', '備註'], s.all.map(p => [p.date, v(p.no), esc(PH[p.phase]), pc(p.accuracy), pc(p.independent), p.errorSteps === 0 ? '無修正機會' : `${pc(p.selfCorrection)}（${v(p.corrected)}／${v(p.errorSteps)}）`, `${v(p.valid)}／${v(p.items)}`, esc([p.skip && '不列入：' + p.skip, p.stopped && `老師提早結束，${p.unanswered} 題沒作答（算錯）`, p.recorded && p.recorded !== p.phase && '施測時設定為 ' + (PH[p.recorded] || p.recorded)].filter(Boolean).join('；'))])) : ''}</details>
       <details><summary>每節教學劑量（${s.dose.length} 節）</summary>${s.dose.length ? table(['節', '日期', '階段', '教學分鐘', '最長停頓', '探試分鐘', '練習題數', '示範', '一起做', '自己做', '獨立完成', '教師提示', '每題提示率', '口語／手勢／示範／實物', '教師接手', '小方支持階段', '活動'], s.dose.map(d => [d.no + (d.invalid ? '（作廢）' : ''), d.date, esc(d.phase || '未設定'), d.minutes, d.idle, d.probeMinutes || '—', d.items, d.demo, d.together, d.self, d.independent, d.prompts, v(d.promptRate), Object.keys(LEVELS).map(k => d.level[k]).join('／'), d.takeovers, d.stages.map(x => STAGE[x] || esc(x)).join('、') || '—', acts(d.acts)]))
         + '<h4>B 和 BC 的劑量是不是一樣（每節中位數，不含作廢）</h4>' + table(['階段', '節數', '教學分鐘', '練習題數', '示範題數', '獨立完成題數', '每題提示率'], doseSummary(s).map(d => [d.phase, d.sessions, v(d.minutes), v(d.items), v(d.demo), v(d.independent), v(d.promptRate)])) : '<p>還沒有教學紀錄。</p>'}</details></div>`;
   }
 
   async function draw(note = '') {
+    const mine = ++turn;   // 連續重畫時只留最後一次
     let cfg, sets, runs, sessions, history;
     try {
       const [a, b, c, d, e] = await Promise.all([S.api('/api/study/y3'), S.api('/api/probe/sets'), S.api('/api/study/export?type=probes'), S.api('/api/study/export?type=sessions'), S.api('/api/study/phases')]);
       cfg = a.config; sets = b.sets; runs = c.rows; sessions = d.rows; history = e.history;
-    } catch { box.innerHTML = '<h2>🎓 第三年：學生端研究流程</h2><p>讀不到第三年的資料，請重新整理。</p>'; return; }
+    } catch { if (mine !== turn) return; box.innerHTML = '<h2>🎓 第三年：學生端研究流程</h2><p>讀不到第三年的資料，請重新整理。</p>'; return; }
+    if (mine !== turn) return;
     const kind = { probe: '面積探試', generalization: '類化' }, usable = sets.filter(s => kind[s.kind]), spaces = code => [...new Set([...runs, ...sessions].filter(r => r.student === code).map(r => r.workspace))];
     const row = (s, i) => `<tr><td>${s.role === 'standby' ? '候補' : `第 ${i + 1} 位`}</td><td><input data-y3-code maxlength="7" placeholder="T01-S01" value="${esc(s.code || '')}" aria-label="學生代號"></td><td><select data-y3-ws aria-label="工作區"><option value="">自動</option>${[...new Set([...(s.ws ? [s.ws] : []), ...spaces(s.code)])].map(w => `<option value="${esc(w)}"${w === s.ws ? ' selected' : ''}>${esc(w)}</option>`).join('')}</select></td></tr>`;
     const formal = cfg.students.filter(s => s.role === 'formal'), standby = cfg.students.filter(s => s.role === 'standby');
@@ -234,17 +239,18 @@
     if (!cfg.students.length || !cfg.sets.length) { $('y3Out').innerHTML = '<p>先填學生代號、勾選題組並儲存，就會開始計算。</p>'; return; }
     $('y3Out').textContent = '計算中……';
     const setKind = Object.fromEntries(sets.map(s => [s.id, s.kind])), picked = cfg.sets;
-    try {
-      list = await Promise.all(cfg.students.map(async c => {
+    let next; try {
+      next = await Promise.all(cfg.students.map(async c => {
         const all = spaces(c.code), size = w => [...runs, ...sessions].filter(r => r.student === c.code && r.workspace === w).length, ws = c.ws || [...all].sort((a, b) => size(b) - size(a))[0] || '';
-        const mine = r => r.student === c.code && r.workspace === ws, own = runs.filter(r => mine(r) && picked.includes(r.setId));
+        const ofStudent = r => r.student === c.code && r.workspace === ws, own = runs.filter(r => ofStudent(r) && picked.includes(r.setId));
         const ev = ws ? await S.api(`/api/study/y3-events?student=${encodeURIComponent(c.code)}&ws=${encodeURIComponent(ws)}`) : { rows: [] };
-        const s = student({ code: c.code, role: c.role, runs: own.filter(r => setKind[r.setId] === 'probe'), genRuns: own.filter(r => setKind[r.setId] === 'generalization'), sessions: sessions.filter(mine), events: ev.rows, history });
+        const s = student({ code: c.code, role: c.role, runs: own.filter(r => setKind[r.setId] === 'probe'), genRuns: own.filter(r => setKind[r.setId] === 'generalization'), sessions: sessions.filter(ofStudent), events: ev.rows, history });
         if (!c.ws && all.length > 1) s.warnings.push(`這個代號在 ${all.length} 個工作區都有紀錄，現在用的是「${ws}」。請在名單指定工作區。`);
         if (ev.truncated) s.warnings.push('操作紀錄太多，只讀到一部分，教學劑量可能不完整。');
         return s;
       }));
-    } catch { $('y3Out').textContent = '讀不到操作紀錄，請重新整理。'; return; }
+    } catch { if (mine === turn) $('y3Out').textContent = '讀不到操作紀錄，請重新整理。'; return; }
+    if (mine !== turn) return; list = next;
     const times = list.flatMap(s => s.points.map(p => p.at)), from = Math.min(...times), to = Math.max(...times), sync = syncProbes(list);
     $('y3Out').innerHTML = `${table(['學生', '目前階段', 'A／B／BC／維持 資料點', '下一步'], list.map(s => { const t = transition(s, list); return [esc(s.code) + (s.role === 'standby' ? '（候補）' : ''), esc(PH[s.phase] || '未設定'), ['A', 'B', 'BC', 'maintain'].map(p => s.by[p].length).join('／'), !t.next ? (s.role === 'standby' ? '同步探試' : '維持探試與類化評量') : t.ready ? `<b class="y3-ok">✓ 可以轉入${esc(PH[t.next])}</b>` : `還差 ${t.checks.filter(c => !c.ok).length} 項條件`]; }))}
       <div class="actions"><button type="button" id="y3Points">下載探試資料點 CSV</button><button type="button" id="y3Dose">下載每節教學劑量 CSV</button></div>
@@ -254,14 +260,15 @@
         <li>教學分鐘：第一筆到最後一筆操作的時間，扣掉探試。最長停頓很長時，請對照教師紀錄。</li>
         <li>獨立完成：自己做，沒有用提示、沒有看示範、沒有答錯，老師也沒有提示或接手的題目；加上數字和單位都對的「自己挑戰」題。</li>
         <li>每題提示率：教師提示次數（口語、手勢、示範、實物）除以練習題數。教師接手另外計。</li>
-        <li>作廢的節次、有效題數不足的探試，不列入轉換條件。</li></ul></details>
+        <li>作廢的節次，不算接受過那個階段的教學。</li><li>老師提早結束的探試，沒作答的題目算錯，仍列入；不想列入請把那一節作廢。</li><li>作廢的節次、有效題數不足的探試，不列入轉換條件。</li></ul></details>
       ${sync.length ? `<details><summary>各次轉期的同步探試</summary><p class="subtle">轉期時，還在基線期的學生和候補學生也要探試。表中是最接近轉期日的一次。</p>${table(['轉期', '日期', '還在基線期的學生'], sync.map(m => [`${esc(m.code)} 轉入 ${m.phase}`, m.date, m.others.map(o => `${esc(o.code)}：${o.date ? `${o.date}（差 ${o.days} 天）` : '沒有探試'}`).join('<br>') || '—']))}</details>` : ''}
       ${list.map(s => drawStudent(s, from, to)).join('')}`;
-    $('y3Points').onclick = () => S.download(`y3_points_${today()}.csv`, S.toCsv([['學生', '身分', '類別', '日期', '節次', '歸屬階段', '施測時設定的階段', '題組', '複本', '列入分析', '不列入原因', '有效題數', '首次提交正確率(%)', '獨立完成步驟比例(%)', '曾出錯步驟數', '自行修正步驟數', '自行修正比例(%)', '分鐘'],
-      ...list.flatMap(s => [['探試', s.all], ['類化', s.gen]].flatMap(([k, l]) => l.map(p => [s.code, s.role === 'standby' ? '候補' : '正式', k, p.date, p.no ?? '', p.phase, p.recorded, p.setId, p.formId, p.skip ? '否' : '是', p.skip, p.valid ?? '', p.accuracy ?? '', p.independent ?? '', p.errorSteps ?? '', p.corrected ?? '', p.errorSteps === 0 ? '無修正機會' : p.selfCorrection ?? '', p.minutes ?? ''])))]));
+    $('y3Points').onclick = () => S.download(`y3_points_${today()}.csv`, S.toCsv([['學生', '身分', '類別', '日期', '節次', '歸屬階段', '施測時設定的階段', '題組', '複本', '列入分析', '不列入原因', '老師提早結束', '沒作答題數', '有效題數', '首次提交正確率(%)', '獨立完成步驟比例(%)', '曾出錯步驟數', '自行修正步驟數', '自行修正比例(%)', '分鐘'],
+      ...list.flatMap(s => [['探試', s.all], ['類化', s.gen]].flatMap(([k, l]) => l.map(p => [s.code, s.role === 'standby' ? '候補' : '正式', k, p.date, p.no ?? '', p.phase, p.recorded, p.setId, p.formId, p.skip ? '否' : '是', p.skip, p.stopped ? '是' : '', p.unanswered, p.valid ?? '', p.accuracy ?? '', p.independent ?? '', p.errorSteps ?? '', p.corrected ?? '', p.errorSteps === 0 ? '無修正機會' : p.selfCorrection ?? '', p.minutes ?? ''])))]));
     $('y3Dose').onclick = () => S.download(`y3_dose_${today()}.csv`, S.toCsv([['學生', '節次', '日期', '階段', '本節作廢', '教學分鐘', '最長停頓分鐘', '探試分鐘', '練習題數', '示範題數', '一起做題數', '自己做題數', '獨立完成題數', '教師提示次數', '每題提示率', '口語', '手勢', '示範', '實物', '教師接手', '小方支持階段', '活動'],
       ...list.flatMap(s => s.dose.map(d => [s.code, d.no, d.date, d.phase, d.invalid ? INVALID[d.invalid] || '是' : '', d.minutes, d.idle, d.probeMinutes, d.items, d.demo, d.together, d.self, d.independent, d.prompts, d.promptRate ?? '', ...Object.keys(LEVELS).map(k => d.level[k]), d.takeovers, d.stages.map(x => STAGE[x] || x).join('、'), d.acts.map(S.actName).join('、')]))]));
   }
+  window.areaY3.draw = draw;   // 切換研究階段、匯入題組後重算
   // 只有主持人看得到這一頁；study.js 確認身分後才顯示內容
   const body = $('body'); if (body && !body.hidden) draw(); else if (body) { const o = new MutationObserver(() => { if (!body.hidden) { o.disconnect(); draw(); } }); o.observe(body, { attributes: true, attributeFilter: ['hidden'] }); }
 })();
