@@ -12,3 +12,13 @@ body:has(.tutor) main{padding-bottom:140px}
 body:has(.tutor) .lesson-controls{padding-right:108px}
 html.contrast .tutor-bubble,html.contrast .tutor-face{border-color:#000}
 @media(max-width:640px){.tutor{right:10px;bottom:10px}.tutor-bubble{max-height:55vh;overflow:auto}.tutor-face{width:58px;height:58px;font-size:32px}.tutor-bubble{font-size:17px}}
+/* 解題時小方在題目上方，不蓋住作答區；話收起來時保留位置，下面的選項不會突然移動 */
+.tutor.inline{position:static;max-width:none;box-sizing:border-box;flex-direction:row-reverse;justify-content:flex-end;align-items:flex-start;gap:12px;margin:12px 28px 0;pointer-events:auto;flex-wrap:wrap}
+.tutor.inline .tutor-face{width:60px;height:60px;font-size:34px;flex:none}
+.tutor.inline .tutor-bubble{flex:1 1 0;min-width:0;min-height:60px;box-shadow:none;max-height:none}
+.tutor.inline .tutor-bubble[hidden]{display:block;visibility:hidden}
+.tutor.inline .tutor-stage{order:-1;flex:0 0 100%;border:0;padding:0;background:none}
+.tutor.inline .tutor-actions{flex-direction:row;flex-wrap:wrap}.tutor.inline .tutor-actions button{flex:1 1 150px}
+body:has(.tutor.inline) main{padding-bottom:0}
+body:has(.tutor.inline) .lesson-controls{padding-right:0}
+@media(max-width:600px){.tutor.inline{margin:10px 16px 0}}

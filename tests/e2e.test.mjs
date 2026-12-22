@@ -18,7 +18,7 @@ async function setup() {
   const worker = (await import('../dist/server/index.js')).default;
   const { makeD1 } = await import('../scripts/d1-sqlite.mjs');
   const env = { TEACHER_EMAIL: 'preview@example.test', DB: makeD1(), TEST_SESSION_SECRET: 'e2e-session-secret-for-class-codes', TEST_PASSWORD: 'e2e-pass' };
-  server = http.createServer(async (req, res) => {
+  tutorEnv = env; server = http.createServer(async (req, res) => {
     const chunks = []; for await (const c of req) chunks.push(c);
     const headers = new Headers(req.headers); headers.set('oai-authenticated-user-id', 'local'); headers.set('oai-authenticated-user-email', 'preview@example.test');
     const request = new Request(base + req.url, { method: req.method, headers, ...(['GET', 'HEAD'].includes(req.method) ? {} : { body: Buffer.concat(chunks) }) });
@@ -52,6 +52,7 @@ async function publish(settings) {
   }, { flow: 'seven', keep: [0, 1, 2, 3], support: 'full', labels: 'reveal', ai: true, reward: false, sound: false, hintGate: false, mode: 'self', goalKind: 'hints', confidence: true, selfAsk: true, badges: true, voice: false, rest: 0, handsOn: false, methods: ['mark', 'row', 'self'], zhuyin: false, textSize: 'normal', contrast: false, video: 'hint', difficulty: 'standard', convert: false, srlAsk: 'first', lessonGoal: 0, stepNames: {}, attention: false, simple: false, tour: false, practice: false, judgeFirst: false, autoRead: false, leastPrompt: false, calcAid: 'off', demoFirst: false, modeLadder: false, mixReview: 0, paperLast: 0, ...settings });
   await page.close(); assert.equal(status, 200);
 }
+let tutorEnv;   // 測試直接設定小老師小方的階段用
 async function student(shape, settings = {}, viewport = { width: 820, height: 1180 }, opts = {}) {
   await setup(); await publish(settings);
   const ctx = await browser.newContext({ viewport, acceptDownloads: true, tour: opts.tour });
@@ -3720,4 +3721,44 @@ test('第 40 版第 3 輪：換目標種類要重新問；答錯後由老師做�
   const t = await browser.newPage(); await t.goto(base + '/teacher.html'); await t.waitForSelector('#aidPlan', { state: 'attached' });
   const plan = await t.evaluate(() => [learningFlow.aidPlan(3, { paperLast: 2, mixReview: 0, modeLadder: true }, { paper: false }), learningFlow.aidPlan(3, { paperLast: 0, mixReview: 0, modeLadder: true }, { paper: false })]);
   assert.match(plan[0], /這個活動沒有自己挑戰題。這次 3 題：一般題 3 題、自己挑戰 0 題/); assert.equal(plan[1], ''); await t.close();
+});
+
+// ---------- 小老師小方修正版（前導研究前的模擬走查） ----------
+async function tutorStudent(shape, stage, settings = {}, opts = {}) {
+  const p = await student(shape, { buddyVoice: false, buddy: false, __research: { url: '', key: '', teachers: 4, students: 12, server: true }, ...settings }, undefined, opts);
+  await p.page.evaluate(async () => { await fetch('/api/study/phases', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'student', participant: 'T04-S09', phase: 'BC' }) }); });
+  await tutorEnv.DB.prepare('INSERT OR REPLACE INTO tutor_stages (workspace,student,act,stage,since_session,evaluated_through,updated_at) VALUES (?,?,?,?,?,?,?)').bind('main', 'T04-S09', shape, stage, 0, 0, Date.now()).run();
+  await pickWho(p.page, { teacher: 'T04', num: '09' }); await p.page.waitForSelector('#tutorStage'); await p.start(); await p.page.waitForSelector('#tutorBubble [data-tutor]');
+  return p;
+}
+test('小老師小方：停頓提醒不會蓋掉選項，學生還是可以往下做', { skip: skip || !distReady }, async () => {
+  const p = await tutorStudent('rectangle', 'demo', {}, { clock: true }), { page } = p;
+  const names = () => page.$$eval('#tutorBubble [data-tutor]', bs => bs.map(b => b.innerText)), before = await names();
+  for (let i = 0; i < 13; i++) await page.clock.runFor(1000);
+  assert.deepEqual(await names(), before, '選項還在，順序不變');
+  await page.click('#tutorBubble [data-tutor]'); assert.equal(await page.$eval('[data-demo]', b => b.disabled), false);
+  assert.deepEqual(p.errors, []); await page.context().close();
+});
+test('小老師小方：不蓋住作答區；題末對照寫選項的文字，不寫程式代號', { skip: skip || !distReady }, async () => {
+  const p = await tutorStudent('mixAP', 'guided'), { page } = p;
+  const clear = async () => assert.deepEqual(await page.evaluate(() => { const t = document.querySelector('#tutor').getBoundingClientRect(); return [...document.querySelectorAll('.activity [data-choice], .activity input, #check, #next')].filter(e => { const r = e.getBoundingClientRect(); return e.offsetParent && r.left < t.right && t.left < r.right && r.top < t.bottom && t.top < r.bottom; }).length; }), 0);
+  const q = await p.text('.lesson-prompt'), per = /周長|一圈/.test(q), [a, b = a] = q.match(/\d+/g).map(Number), sc = q.includes('公尺') ? 'm' : 'cm';
+  await clear(); await p.choose('judge', per ? 'area' : 'per'); await p.check(); await p.choose('judge', per ? 'per' : 'area'); await p.check(); await p.next();
+  await clear(); await p.choose('formula', per ? 'sum' : 'area'); await page.fill('#answer', String(per ? 2 * (a + b) : a * b)); await p.check(); await p.next();
+  await clear(); await p.choose('unit', per ? sc : sc + '2'); await p.check(); await p.next();
+  await p.choose('reason', 'alone'); await p.choose('nextMethod', 'mark'); await page.click('#new'); await page.waitForSelector('#tutorCompare[open]');
+  const cells = await page.$$eval('#tutorCompare tbody td:nth-child(2), #tutorCompare tbody td:nth-child(3)', l => l.map(x => x.innerText));
+  assert.equal(cells.length, 6); for (const c of cells) assert.doesNotMatch(c, /[a-z]/i, c);
+  assert.notEqual(cells[0], cells[1], '第一次答錯的那一步，兩邊不同'); assert.match(cells[4], /公/);
+  assert.deepEqual(p.errors, []); await page.context().close();
+});
+test('小老師小方：等題目念完才開口，不打斷朗讀；挑戰題時不出現', { skip: skip || !distReady }, async () => {
+  const init = `(() => { let cur = null, q = []; window.__cut = []; window.__said = []; const pump = () => { if (cur || !q.length) return; const u = q.shift(); window.__said.push(u.text); cur = { u, h: setTimeout(() => { cur = null; u.onend && u.onend({}); pump(); }, 1500) }; };
+    Object.defineProperty(window, 'speechSynthesis', { configurable: true, value: { get speaking() { return !!cur; }, pending: false, paused: false, getVoices: () => [{ name: 'zh', lang: 'zh-TW', localService: true, default: true }], speak: u => { q.push(u); pump(); }, cancel: () => { q = []; if (cur) { clearTimeout(cur.h); window.__cut.push(cur.u.text); const u = cur.u; cur = null; u.onerror && u.onerror({ error: 'canceled' }); } }, pause() {}, resume() {}, addEventListener() {}, removeEventListener() {} } });
+    window.SpeechSynthesisUtterance = function (t) { this.text = t; }; })()`;
+  const p = await tutorStudent('mixAP', 'guided', { autoRead: true }, { init }), { page } = p;
+  await page.waitForFunction(() => window.__said.some(t => /哪一步/.test(t)));
+  const said = await page.evaluate(() => window.__said), i = said.findIndex(t => /哪一步/.test(t));
+  assert.ok(i > 0, '題目先念，小方後念'); assert.deepEqual(await page.evaluate(() => window.__cut), []);
+  assert.deepEqual(p.errors, []); await page.context().close();
 });
