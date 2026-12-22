@@ -16,6 +16,10 @@
   let pending = null;   // 還沒回答的選擇題 {key, text, buttons, pick}：其他的話不能把選項蓋掉，不然學生會卡住
   let voice = null, waiting = 0;   // 小方正在念的那一句；排隊等題目念完的計時
 
+  // 答過、猜過的存在這個分頁：重新整理後接著做，不重問，示範的題末對照也不缺列
+  const KEEP = 'tutor-progress-v40';
+  try { const d = JSON.parse(sessionStorage.getItem(KEEP)); if (d) { asked = new Set(d.asked); predicted = new Set(d.predicted); d.guesses.forEach(([k, v]) => guesses.set(k, v)); } } catch { /* 沒有就從頭 */ }
+  const keep = () => { try { sessionStorage.setItem(KEEP, JSON.stringify({ asked: [...asked], predicted: [...predicted], guesses: [...guesses] })); } catch { /* 空間不足時只留本頁 */ } };
   const research = () => window.areaResearch;
   const stage = () => { const r = research(); if (!r || !api || !r.active?.() || r.phase?.() !== 'BC') return ''; return r.tutorStage?.(api.act()) || ''; };
   const on = () => !!stage() && api.mode() !== 'probe' && !['paper', 'summary'].includes(api.phase());
@@ -37,6 +41,15 @@
     if (!inline) { if (root.parentNode !== document.body) document.body.append(root); }
     else if (body.previousElementSibling !== root) body.before(root);
   }
+  // 依目前的螢幕寬度、字級和注音，量出 25 個字要多高，先留好位置；更長的話在框內捲動，下面的答案不會移動
+  function reserve() {
+    if (!root?.classList.contains('inline')) return;
+    const box = root.querySelector('#tutorBubble'), p = document.createElement('p');
+    p.className = 'tutor-probe'; p.setAttribute('aria-hidden', 'true'); p.textContent = '再看一次圖慢慢想，我們一起找找看哪裡不一樣喔好嗎';
+    box.after(p); p.style.width = Math.max(80, box.clientWidth - 28) + 'px';
+    const measure = () => { const h = p.offsetHeight; if (h && root) root.style.setProperty('--tutor-line', h + 'px'); };
+    measure(); setTimeout(() => { measure(); p.remove(); }, 60);   // 注音在下一輪才加上，再量一次
+  }
   function unmount() { hush(); pending = null; clearTimeout(say.timer); root?.remove(); root = null; }
   const playing = () => window.speechSynthesis?.speaking || !!document.querySelector('[data-auto-playing]');
   function hush() { clearTimeout(waiting); if (voice) { voice = null; try { speechSynthesis.cancel(); } catch { /* 略過 */ } } }
@@ -55,10 +68,11 @@
   function say(text, { buttons = [], pick = null, ttl = 6000, wait } = {}) {
     if (!on()) return;
     mount(); place(); const box = root.querySelector('#tutorBubble');
+    if (buttons.length) box.style.minHeight = '';
     if (buttons.length) pending = { key: cycleKey, text, buttons, pick };
     const ask = pending;
-    const extra = ask && ask.text !== text ? text : '';   // 補充的話放在選項下面預留的位置，選項不會移動
-    box.innerHTML = `<p>${esc(ask ? ask.text : text)}</p>${ask ? `<div class="tutor-actions">${ask.buttons.map(([t], i) => `<button type="button" data-tutor="${i}">${esc(t)}</button>`).join('')}</div><p class="tutor-note">${esc(extra)}</p>` : ''}`;
+    reserve(); const extra = ask && ask.text !== text ? text : '';   // 補充的話放在選項下面預留的位置，選項不會移動
+    box.innerHTML = `<p${ask ? '' : ' class="tutor-line"'}>${esc(ask ? ask.text : text)}</p>${ask ? `<div class="tutor-actions">${ask.buttons.map(([t], i) => `<button type="button" data-tutor="${i}">${esc(t)}</button>`).join('')}</div><p class="tutor-note">${esc(extra)}</p>` : ''}`;
     box.hidden = false; root.querySelector('#tutorFace').setAttribute('aria-expanded', 'true'); clearTimeout(say.timer);
     box.querySelectorAll('[data-tutor]').forEach(b => b.onclick = () => { const v = ask.buttons[Number(b.dataset.tutor)][1]; pending = null; box.style.minHeight = box.offsetHeight + 'px'; box.hidden = true; ask.pick && ask.pick(v); });   // 選完留住高度，下面的按鈕不會突然往上跑
     if (!ask && ttl) say.timer = setTimeout(() => { box.hidden = true; }, ttl);
@@ -66,11 +80,11 @@
   }
   const drop = () => { pending = null; const box = root?.querySelector('#tutorBubble'); if (box) { box.hidden = true; box.style.minHeight = ''; } };
   // 等 AI 回話的時候，學生可能已經換步、換題或換人：不是同一個地方就不說，也不記
-  let turn = 0;
+  let turn = 0, latest = 0;   // latest：同一步先答錯再答對時，只說最後那一次的回應
   const here = () => [turn, api.act(), api.cycle(), api.phase(), api.steps().join()].join('|');
   // AI 換說法（3 秒內沒回來就用固定語句）；每一句都記下來
   async function line(event, s, extra = {}) {
-    const from = here(), valid = extra.valid || (() => on() && here() === from);
+    const from = here(), no = ++latest, valid = extra.valid || (() => on() && here() === from && no === latest);
     const st = stage(), body = { event, stage: st, act: api.act(), ...(s !== undefined && api.title(s) ? { stepTitle: cleanTitle(api.title(s)) || undefined } : {}), ...(extra.obs ? { obs: extra.obs } : {}) };
     let text = FIXED[event], source = 'fixed', promptVersion = '';
     try {
@@ -98,12 +112,12 @@
     if (!btn) return;
     const s = Number(btn.dataset.demo), opts = options(s);
     if (opts.length < 2) return;
-    btn.disabled = true;
+    btn.disabled = true; const key = cycleKey + s;
     if (pending) return;   // 重畫時選擇題還在，不重念也不重排選項
     say(`${SELF_ASK[Math.min(SELF_ASK.length - 1, Math.floor(s / 2))]}小方下一步要做什麼？`, { buttons: opts, pick: v => {
-      predicted.add(cycleKey + s); const b = document.querySelector(`[data-demo="${s}"]`); if (b) b.disabled = false;
+      predicted.add(key); const b = document.querySelector(`[data-demo="${s}"]`); if (b) b.disabled = false;
       const ok = v === s, gk = api.act() + '|' + api.cycle();
-      if (!guesses.has(gk)) guesses.set(gk, []); guesses.get(gk).push({ step: s + 1, guess: api.title(v), answer: api.title(s), ok });
+      if (!guesses.has(gk)) guesses.set(gk, []); guesses.get(gk).push({ step: s + 1, guess: api.title(v), answer: api.title(s), ok }); keep();
       api.log('小方示範選擇', { activity: s + 1, correct: ok, choice: api.title(v), answer: api.title(s) });
       say(ok ? `對！我要「${api.title(s)}」。看我做。` : `我要先「${api.title(s)}」。看我做。`, { ttl: 5000 });
     } });
@@ -115,7 +129,7 @@
     const opts = options(s); if (opts.length < 2) return;
     const key = cycleKey + s;
     say('你正在做哪一步？', { buttons: opts, pick: v => {
-      asked.add(key); const ok = v === s;   // 回答了才算問過；沒回答就按「上一步」，回來時會再問
+      asked.add(key); keep(); const ok = v === s;   // 回答了才算問過；沒回答就按「上一步」，回來時會再問
       api.log('小方陪做選擇', { activity: s + 1, correct: ok, choice: api.title(v), answer: api.title(s) });
       say(ok ? '對，就是這一步。我在旁邊看你做。' : `現在是「${api.title(s)}」喔。`, { ttl: 4000 });
     } });
@@ -134,7 +148,7 @@
     d.oncancel = e => e.preventDefault();
     d.querySelector('#tutorCompareDone').onclick = () => {
       api.log('題末對照', { activity: 7, cycle, kind: 'demo', steps: rows.length, correct: right === rows.length, score: right });
-      guesses.delete(api.act() + '|' + cycle); d.close(); after();
+      guesses.delete(api.act() + '|' + cycle); keep(); d.close(); after();
       say(right === rows.length ? '你每一步都猜對了！' : '下一題換你試試看，我在旁邊看。', { ttl: 6000 });
     };
     d.showModal();
@@ -181,16 +195,18 @@
     // a：mode()、phase()、steps()、passed(s)、title(s)、act()、cycle()、log(e, x)、voice()
     attach(a) { api = a; },
     stage: () => (on() ? stage() : ''),
-    newQuestion() { idle = 0; idleSaid = false; lastStep = null; drop(); },
+    newQuestion() {
+      if (api) { const k = api.act() + '|' + api.cycle(); for (const l of [asked, predicted]) for (const x of [...l]) if (x.startsWith(k + '|')) l.delete(x); guesses.delete(k); if (stage()) keep(); }   // 這一題從頭開始，重新問
+      idle = 0; idleSaid = false; lastStep = null; drop(); },
     // 換學生：上一位答過、猜過的都清掉，新的學生從頭問起
-    newStudent() { turn++; asked = new Set(); predicted = new Set(); guesses.clear(); lastStep = null; idle = 0; idleSaid = false; hush(); drop(); },
+    newStudent() { turn++; asked = new Set(); predicted = new Set(); guesses.clear(); try { sessionStorage.removeItem(KEEP); } catch { /* 略過 */ } lastStep = null; idle = 0; idleSaid = false; hush(); drop(); },
     update() {
       if (!api || !on()) { unmount(); return; }
-      mount(); place(); root.querySelector('#tutorStage').textContent = '小老師小方・' + STAGE_NAME[stage()];
+      mount(); place(); reserve(); root.querySelector('#tutorStage').textContent = '小老師小方・' + STAGE_NAME[stage()];
       cycleKey = api.act() + '|' + api.cycle() + '|';
       if (api.phase() !== 'solve') { if (pending) drop(); return; }
       if (stage() === 'demo') demoPredict();
-      else if (stage() === 'guided') { const s = open(); if (s !== lastStep) { lastStep = s; if (pending) drop(); if (s !== undefined && !asked.has(cycleKey + s)) root.querySelector('#tutorBubble').style.minHeight = ''; guidedAsk(); } }
+      else if (stage() === 'guided') { const s = open(); if (s !== lastStep) { lastStep = s; if (pending) drop(); guidedAsk(); } }
     },
     right(s) { if (!on() || stage() === 'faded' || stage() === 'demo') return; line('right', s).then(t => t && say(t, { ttl: 3500, wait: 2500 })); },
     wrong(s, obs) { if (!on() || stage() === 'demo') return; line('wrong', s, { obs }).then(t => t && say(t, { ttl: 5000, wait: 2500 })); },

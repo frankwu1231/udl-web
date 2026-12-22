@@ -3765,7 +3765,7 @@ test('小老師小方：等題目念完才開口，不打斷朗讀；挑戰題�
   assert.ok(i > 0, '題目先念，小方後念'); assert.deepEqual(await page.evaluate(() => window.__cut), []);
   assert.deepEqual(p.errors, []); await page.context().close();
 });
-const mixKey = async p => { const q = await p.text('.lesson-prompt'), per = /周長|一圈/.test(q), [a, b = a] = q.match(/\d+/g).map(Number), sc = q.includes('公尺') ? 'm' : 'cm'; return { judge: per ? 'per' : 'area', bad: per ? 'area' : 'per', formula: per ? 'sum' : 'area', answer: String(per ? 2 * (a + b) : a * b), unit: per ? sc : sc + '2' }; };
+const mixKey = async p => { const q = await p.page.$eval('.lesson-prompt', e => { const c = e.cloneNode(true); c.querySelectorAll('rt,.say').forEach(x => x.remove()); return c.textContent; }), per = /周長|一圈/.test(q), [a, b = a] = q.match(/\d+/g).map(Number), sc = q.includes('公尺') ? 'm' : 'cm'; return { judge: per ? 'per' : 'area', bad: per ? 'area' : 'per', formula: per ? 'sum' : 'area', answer: String(per ? 2 * (a + b) : a * b), unit: per ? sc : sc + '2' }; };
 test('小老師小方：做到一半重新整理，題末對照仍有每一步，第一次答錯的不會被當成全對', { skip: skip || !distReady }, async () => {
   const p = await tutorStudent('mixAP', 'guided'), { page } = p, k = await mixKey(p);
   await p.choose('judge', k.bad); await p.check(); await p.choose('judge', k.judge); await p.check(); await p.next();
@@ -3858,4 +3858,36 @@ test('第 41 版：第二年研究管理：情境組檢查、教師名單、同�
   if (process.env.SHOT) { await page.setViewportSize({ width: 1200, height: 900 }); await page.locator('#y2Section').screenshot({ path: process.env.SHOT }); }
   assert.deepEqual(errors, []);
   await ctx.close(); await tctx.close();
+});
+test('小老師小方：長的話不推動下面的答案；先答錯再答對，晚到的「答錯」不蓋過「答對」；重新整理不重問', { skip: skip || !distReady }, async () => {
+  const p = await tutorStudent('mixAP', 'guided', { textSize: 'xlarge', zhuyin: true }), { page } = p, k = await mixKey(p);
+  await page.waitForTimeout(150); await page.click('#tutorBubble [data-tutor]'); await page.waitForTimeout(150);
+  const top = () => page.$eval('.activity [data-choice="judge"]', b => { const r = b.getBoundingClientRect(); return Math.round(r.top + scrollY); });
+  let slow = true; await page.route('**/api/tutor/line', async r => { const wrong = r.request().postDataJSON().event === 'wrong'; if (wrong && slow) await new Promise(x => setTimeout(x, 1500)); await r.fulfill({ json: { text: wrong ? '再看一次圖，想一想哪一邊是要沿著走一圈的邊喔。' : '答對的話。', source: 'ai' } }); });
+  await p.choose('judge', k.bad); await p.check(); await p.choose('judge', k.judge); await p.check(); await page.waitForTimeout(1900);
+  assert.match(await page.$eval('#tutorBubble', b => { const c = b.cloneNode(true); c.querySelectorAll('rt').forEach(x => x.remove()); return c.textContent; }), /答對的話/);
+  await p.next(); await page.waitForSelector('#tutorBubble:not([hidden]) [data-tutor]'); await page.click('#tutorBubble [data-tutor]'); await page.reload(); await page.waitForSelector('[data-choice="formula"]'); await page.waitForTimeout(400);
+  assert.equal(await page.$('#tutorBubble [data-tutor]'), null, '回答過的步驟重新整理後不再問');
+  slow = false; await page.click('#back'); await page.waitForTimeout(150); const before = await top();
+  await page.evaluate(() => window.areaTutor.wrong(0)); await page.waitForFunction(() => document.querySelector('.tutor-line')); await page.waitForTimeout(150);
+  assert.ok(Math.abs(await top() - before) <= 1, `答案移動了 ${await top() - before}px`);
+  assert.deepEqual(p.errors, []); await page.context().close();
+});
+test('小老師小方：找高先選對線、第一次長度填錯，題末對照要列為不一樣', { skip: skip || !distReady }, async () => {
+  const p = await tutorStudent('parallelogram', 'guided'), { page } = p;
+  await p.choose('target', 'inside'); await p.check(); await p.next();
+  await page.click('#transform'); await page.click('#transform'); await p.choose('relation', 'same'); await p.check(); await p.next();
+  const size = async (n, w) => (await page.$eval(`#figure${n} svg`, x => x.textContent)).match(new RegExp(w + ' (\\d+)'))[1];   // 前面的測試可能換過難度，數字從圖上讀
+  await page.click('#revealBase'); const base1 = await size(2, '底'); await page.fill('#first', base1); await p.check(); await p.next();
+  const line = await page.$$eval('#figure3 [data-line]', l => l.find(x => x.getAttribute('stroke') === '#c2410c').dataset.line);
+  await p.choose('height', line); await p.check(); const high = await size(3, '高'), bad = String(Number(high) + 5); await page.fill('#second', bad); await p.check(); await page.fill('#second', high); await p.check(); await p.next();
+  await p.choose('formula', 'product'); await page.fill('#a', base1); await page.fill('#b', high); await p.check(); await p.next();
+  await page.fill('#total', String(base1 * high)); await p.check(); await p.next(); await p.choose('unit', 'cm2'); await p.check(); await p.next();
+  await p.choose('reason', 'alone'); await p.choose('nextMethod', 'mark'); await page.click('#new'); await page.waitForSelector('#tutorCompare[open]');
+  const row = await page.$$eval('#tutorCompare tbody tr', l => l.map(r => [...r.cells].slice(1, 3).map(c => c.innerText)));
+  assert.equal(row.length, 7); assert.ok(row[3][0].includes(high)); assert.ok(row[3][1].includes(bad));
+  await page.click('#tutorCompareDone'); await page.$eval('#researchFlush', b => b.click()); await page.waitForTimeout(500);
+  const ev = await page.evaluate(async c => (await (await fetch('/api/teacher/research?student=' + c)).json()).events.filter(r => r.event === '題末對照').map(r => JSON.parse(r.detail)), p.code);
+  assert.deepEqual([ev.at(-1).different, ev.at(-1).correct], [[4], false]);
+  assert.deepEqual(p.errors, []); await page.context().close();
 });
