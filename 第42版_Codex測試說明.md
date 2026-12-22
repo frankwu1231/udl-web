@@ -7,7 +7,7 @@
 - `public/study-y3.js`：計算（`window.areaY3`）和畫面。
 - `worker/index.js`：最後一段加 `/api/study/y3`（名單與題組，存在 `study_config` 的 `y3`）、`/api/study/y3-events`（一位學生的操作紀錄）。只有主持人能用。沒有新的資料表。
 - `public/study.html`、`public/study.css`：導覽、區塊、樣式。
-- `tests/y3.test.mjs`：12 個測試。
+- `tests/y3.test.mjs`：13 個測試。
 
 ## 請交叉驗證
 

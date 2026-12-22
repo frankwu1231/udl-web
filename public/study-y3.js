@@ -57,7 +57,7 @@
         probeMinutes: round1(probes.filter(p => p.endedAt).reduce((n, p) => n + p.endedAt - p.startedAt, 0) / 60000),
         items, demo: demo.length, together: done.length - demo.length - self.length, self: self.length + paper.length, independent: alone,
         prompts: prompts.length, promptRate: items ? Math.round(prompts.length / items * 100) / 100 : null, level, takeovers: takeovers.length,
-        acts: [...new Set(core.map(e => e.actId).filter(Boolean))].sort(), stages: [...new Set(core.map(e => e.d.tutorStage).filter(Boolean))], coreTimes: core.map(e => e.at) });
+        acts: [...new Set(core.map(e => e.actId).filter(Boolean))].sort(), stages: [...new Set(core.map(e => e.d.tutorStage).filter(Boolean))], clockOff: Number.isFinite(s.startedAt) && (list[0].at < s.startedAt - 5 * MIN || list[0].at > s.startedAt + 3 * 60 * MIN), coreTimes: core.map(e => e.at) });
     }
     return out;
   }
@@ -102,6 +102,8 @@
     if (!s.phase) s.warnings.push('還沒有設定研究階段，先當成基線期。');
     if (dose.some(d => !d.phase)) s.warnings.push(`第 ${dose.filter(d => !d.phase).map(d => d.no).join('、')} 節有練習紀錄，但那時沒有設定研究階段。`);
     if (dose.some(d => d.mixed)) s.warnings.push(`第 ${dose.filter(d => d.mixed).map(d => d.no).join('、')} 節的紀錄裡有兩種研究階段，請核對。`);
+    const off = dose.filter(d => d.clockOff).map(d => d.no);
+    if (off.length) s.warnings.push(`第 ${off.join('、')} 節學生裝置的時間和伺服器差很多，課前探試的階段歸屬和教學分鐘可能不準。請檢查裝置的時間和時區（臺北）。`);
     const early = points.filter(p => p.phase === 'maintain' && s.lastBC && p.at - s.lastBC < 7 * DAY);
     if (early.length) s.warnings.push(`${early.map(p => p.date).join('、')} 的探試離最後一節 BC 教學不到 7 天，卻記成維持期。如果這是階段結束後的另行探試，應屬於 BC。`);
     return s;

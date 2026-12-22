@@ -98,6 +98,11 @@ test('教學劑量：扣掉探試、題數分類、教師提示與獨立完成',
   assert.equal(Y.doseOf([ev(1, 'B', 1, '進入步驟')], [], []).length, 0, '只打開頁面不算一節教學');
 });
 
+test('學生裝置的時間或時區不對時要提醒', () => {
+  const warn = at => Y.student({ code: 'T01-S01', events: lesson(2, 'B'), sessions: [{ sessionNo: 2, startedAt: at }] }).warnings.some(w => /裝置的時間/.test(w)), t = T0 + 2 * DAY;
+  assert.equal(warn(t), false); assert.equal(warn(t + 8 * 3600000), true); assert.equal(warn(t - 8 * 3600000), true);
+});
+
 test('作廢的節次、有效題數不足不列入；沒有錯誤記為無修正機會', () => {
   const s = Y.student({ code: 'T01-S01', runs: [run(1, 20), run(2, 80), run(3, 50, { summary: { firstSubmitAccuracy: 50, dataPoint: false } }), run(4, null, { status: 'running', summary: {} })], sessions: [{ sessionNo: 2, invalidAt: 1, invalidReason: 'unwell' }] });
   assert.deepEqual(plain(s.all.map(p => p.skip)), ['', '本節作廢', '有效題數不足', '沒有做完']); assert.deepEqual(plain(s.by.A), [20]); assert.equal(s.points[0].selfCorrection, null);
