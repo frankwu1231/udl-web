@@ -98,3 +98,37 @@ test('維持期在最後一次介入後第 2、3、4 週；退出的教師不列
   assert.equal(Y.suggestSet({ ...data, assignments: [{ teacher: 'T01', setId: 'x' }] }, 'T01', 0), 'y');
   assert.equal(Y.suggestSet({ ...data, assignments: ['x', 'y', 'z'].map(setId => ({ teacher: 'T01', setId })) }, 'T01', 0), '');
 });
+
+// ---------- Codex 第 1 輪交叉驗證找到的問題 ----------
+const asg = (id, teacher, day, phase, extra = {}) => ({ id, setId: 'x', teacher, probe: 'P', phase, createdAt: T0 + day * DAY, ...extra });
+const full = (id, day, aiOn = 0) => ['S1', 'S2', 'S3', 'S4', 'S5'].flatMap(s => list(s, right(s), T0 + day * DAY, id)).map(d => ({ ...d, aiOn }));
+test('練習用的情境組不列入：觸發後方向改變、觸發節次不對、缺方向', () => {
+  const a = asg('a', 'T01', 0, 'baseline'); assert.equal(Y.scorePoint(a, full('a', 0), meta).usable, true);
+  const change = (s, f) => full('a', 0).map(d => d.scenario === s ? { ...d, expected: f(d) } : d);
+  for (const dec of [change('S1', d => d.sessionNo >= 5 ? M : d.expected), change('S5', d => d.sessionNo === 3 ? I : d.expected), change('S3', d => d.expected === A ? I : d.expected), change('S4', d => IN)]) {
+    const p = Y.scorePoint(a, dec, meta); assert.equal(p.complete, true); assert.equal(p.usable, false); assert.match(p.flags[0], /練習用/);
+  }
+});
+test('維持期依日期配對週次：同一週做三次只算一次，第 21 天算第 3 週', () => {
+  const w = (now, ...d) => plain(Y.followWeeks(T0, d.map(x => ({ at: T0 + x * DAY })), T0 + now * DAY).map(x => [x.ok, x.open, x.missed]));
+  assert.deepEqual(w(15, 14, 14.1, 14.2), [[true, false, false], [false, false, false], [false, false, false]]);
+  assert.deepEqual(w(21, 21), [[false, false, true], [true, false, false], [false, false, false]]);
+  assert.deepEqual(w(24, 14), [[true, false, false], [false, true, false], [false, false, false]]);
+});
+test('達到結束條件後再做低分，仍是可以結束', () => {
+  assert.equal(Y.endCheck(pts(75, 75, 75, 75, 75, 0)).met, true); assert.equal(Y.endCheck(pts(75, 75, 75, 0, 0)).met, false);
+});
+test('同步探試看完成日；不列入的要補做；介入期不列入的不算本週次數', () => {
+  const phases = [...start, { teacher: 'T01', phase: 'intervention', at: T0 }], data = (now, assignments, decisions) => ({ now: T0 + now * DAY, showAdvice: 0, roster: { list: roster }, phases, sets: [], scenarios: meta, assignments, decisions });
+  const state = d => Y.analyze(d).sync.find(e => e.kind === 'start').who.find(w => w.teacher === 'T02').state;
+  assert.equal(state(data(8, [asg('b', 'T02', 0, 'baseline')], full('b', 8))), 'late');
+  assert.equal(state(data(1, [asg('b', 'T02', 0, 'baseline')], [])), 'open');
+  assert.equal(state(data(3, [asg('b', 'T02', 0, 'baseline')], full('b', 3))), 'done');
+  const bad = data(1, [asg('b', 'T02', 1, 'baseline')], full('b', 1, 1)); assert.equal(state(bad), 'invalid');
+  assert.match(Y.analyze({ ...bad, assignments: [asg('i', 'T01', 1, 'intervention')], decisions: full('i', 1, 0) }).rows[0].due.join(), /0／2/);
+});
+test('介入期誤切基線又馬上改回：開始日不變；中間有指派就算真的切換', () => {
+  const phases = [...start, { teacher: 'T01', phase: 'intervention', at: T0 }, { teacher: 'T01', phase: 'baseline', at: T0 + 16 * DAY }, { teacher: 'T01', phase: 'intervention', at: T0 + 16.01 * DAY }];
+  const at = assignments => Y.analyze({ now: T0 + 17 * DAY, showAdvice: 0, roster: { list: roster }, phases, sets: [], scenarios: meta, assignments, decisions: [] }).sync.find(e => e.kind === 'start').at;
+  assert.equal(at([]), T0); assert.equal(at([asg('z', 'T01', 16.005, 'baseline')]), T0 + 16.01 * DAY);
+});
