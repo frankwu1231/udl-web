@@ -77,6 +77,18 @@ test('退回前一階段要請主持人確認，下一位也不能自動判定�
   assert.equal(Y.transition(cur, [cur]).ready, true); assert.equal(Y.transition(cur, [dup, cur]).ready, false);
 });
 
+test('同一天連續切換：保留 B 的進入時間並提醒；誤按再改回，用原來的進入時間', () => {
+  const s = l => Y.student({ code: 'T01-S01', history: hist(...l) }), a = s([['A', 1], ['B', 7], ['B', 7.01], ['BC', 7.05]]), b = s([['A', 1], ['B', 7], ['BC', 7.1], ['B', 7.11]]), c = s([['A', 1], ['BC', 7], ['B', 7.01]]);
+  assert.equal(a.enteredB, T0 + 7 * DAY - MIN); assert.equal(a.phase, 'BC'); assert.ok(a.warnings.some(w => /不到一天內換了兩個階段/.test(w)));
+  assert.equal(b.enteredB, T0 + 7 * DAY - MIN); assert.equal(b.phase, 'B'); assert.equal(b.enteredBC, null); assert.equal(b.back, false);
+  assert.deepEqual([c.phase, c.enteredBC, c.back], ['B', null, false]);
+});
+
+test('老師提早結束、還有題目沒做的探試不列入；都做完才按結束、或時間到的照算', () => {
+  const p = (n, status, unanswered) => run(n, 20, { status, summary: { firstSubmitAccuracy: 20, dataPoint: true, unanswered } }), s = Y.student({ code: 'T01-S01', runs: [p(1, 'stopped', 8), p(2, 'stopped', 0), p(3, 'timeout', 3)] });
+  assert.deepEqual(plain(s.all.map(x => x.skip)), ['老師提早結束，8 題沒做', '', '']);
+});
+
 test('教學劑量：扣掉探試、題數分類、教師提示與獨立完成', () => {
   const events = [
     ev(1, 'BC', -2, '進入步驟'),                                    // 探試前只打開頁面

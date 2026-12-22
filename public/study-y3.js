@@ -54,7 +54,7 @@
       const phases = [...new Set(core.map(e => e.phase || ''))];
       out.push({ no, at: core[0].at, date: day(core[0].at), phase: phases[0], mixed: phases.length > 1, invalid: s.invalidAt ? s.invalidReason || 'other' : '',
         minutes: round1((end - from.at - busy(from.at, end)) / MIN), idle: round1(idle / MIN),
-        probeMinutes: round1(probes.filter(p => p.endedAt).reduce((n, p) => n + p.endedAt - p.startedAt, 0) / 60000),
+        probeMinutes: round1(tests.reduce((n, [p, q]) => n + q - p, 0) / MIN),
         items, demo: demo.length, together: done.length - demo.length - self.length, self: self.length + paper.length, independent: alone,
         prompts: prompts.length, promptRate: items ? Math.round(prompts.length / items * 100) / 100 : null, level, takeovers: takeovers.length,
         acts: [...new Set(core.map(e => e.actId).filter(Boolean))].sort(), stages: [...new Set(core.map(e => e.d.tutorStage).filter(Boolean))], clockOff: Number.isFinite(s.startedAt) && (list[0].at < s.startedAt - 5 * MIN || list[0].at > s.startedAt + 3 * 60 * MIN), coreTimes: core.map(e => e.at) });
@@ -66,6 +66,7 @@
   // 探試在課前做，所以切換到 B 當天課前的那一次仍屬於 A；維持期以研究管理的設定為準
   function pointsOf(runs, dose, sessions) {
     const bad = new Set(sessions.filter(s => s.invalidAt).map(s => Number(s.sessionNo)));
+    // 老師提早結束而且還有題目沒做：那次探試沒有完成，不列入
     return [...runs].sort((a, b) => a.startedAt - b.startedAt).map(r => {
       const no = r.sessionNo == null ? null : Number(r.sessionNo), m = r.summary || {};
       let before = '';
@@ -75,14 +76,22 @@
         if (past && ['B', 'BC'].includes(s.phase)) before = s.phase;
       }
       const phase = r.phase === 'maintain' ? 'maintain' : before || 'A';
-      const skip = r.status === 'running' ? '沒有做完' : no !== null && bad.has(no) ? '本節作廢' : !m.dataPoint || m.firstSubmitAccuracy == null ? '有效題數不足' : '';
+      const skip = r.status === 'running' ? '沒有做完' : r.status === 'stopped' && m.unanswered > 0 ? `老師提早結束，${m.unanswered} 題沒做` : no !== null && bad.has(no) ? '本節作廢' : !m.dataPoint || m.firstSubmitAccuracy == null ? '有效題數不足' : '';
       return { id: r.id, setId: r.setId, formId: r.formId, no, at: r.startedAt, date: day(r.startedAt), phase, recorded: r.phase || '', skip, stopped: r.status === 'stopped', unanswered: m.unanswered ?? 0, valid: m.valid ?? null, items: m.items ?? null,
         accuracy: m.firstSubmitAccuracy ?? null, independent: m.independentStepRate ?? null, errorSteps: m.errorSteps ?? null, corrected: m.selfCorrected ?? null, selfCorrection: m.errorSteps ? m.selfCorrectionRate : null, minutes: m.minutes ?? null };
     });
   }
 
-  // 階段歷程：重複送出同一階段只留最早那筆；不到一天就改掉的當成按錯，不算
-  const merge = l => l.filter((h, i) => !i || h.phase !== l[i - 1].phase), tidy = l => { const m = merge(l); return merge(m.filter((h, i) => i === m.length - 1 || m[i + 1].at - h.at >= DAY)); };
+  // 階段歷程：重複送出同一階段只留最早那筆；不到一天就改回去（或退回較前面的階段）的當成按錯，不算
+  const ORDER = ['A', 'B', 'BC', 'maintain'], RANK = h => ORDER.indexOf(h.phase);
+  function tidy(l) {
+    const out = [];
+    for (const h of l) {
+      while (out.length && h.at - out.at(-1).at < DAY && (RANK(h) < RANK(out.at(-1)) || out.length > 1 && h.phase === out.at(-2).phase)) out.pop();
+      if (!out.length || out.at(-1).phase !== h.phase) out.push(h);
+    }
+    return out;
+  }
 
   // ---------- 一位學生 ----------
   function student({ code, role = 'formal', runs = [], genRuns = [], sessions = [], events = [], history = [] }) {
@@ -90,10 +99,10 @@
     const dose = doseOf(events, sessions, [...runs, ...genRuns]), all = pointsOf(runs, dose, sessions), gen = pointsOf(genRuns, dose, sessions);
     const points = all.filter(p => !p.skip), of = ph => points.filter(p => p.phase === ph).map(p => p.accuracy);
     // 進入時間：按錯又改回較前面的階段時，前一次的進入不算
-    const ORDER = ['A', 'B', 'BC', 'maintain'], entered = {};
+    const entered = {};
     for (const h of phases) { const i = ORDER.indexOf(h.phase); ORDER.slice(i + 1).forEach(p => delete entered[p]); if (!entered[h.phase]) entered[h.phase] = h.at; }
     // 申請書沒有退回前一階段的設計。一天內改回來當成按錯；超過一天就請主持人判斷，不自動下結論
-    const RANK = h => ORDER.indexOf(h.phase), back = phases.filter((h, i) => i && RANK(h) < RANK(phases[i - 1]));
+    const back = phases.filter((h, i) => i && RANK(h) < RANK(phases[i - 1]));
     const enter = ph => entered[ph] || null;
     const s = { code, role, phase: phases.length ? phases.at(-1).phase : '', phases, dose, all, points, gen, by: { A: of('A'), B: of('B'), BC: of('BC'), maintain: of('maintain') }, enteredB: enter('B'), enteredBC: enter('BC'), enteredMaintain: enter('maintain'), warnings: [] };
     s.median = median(s.by.A); s.back = back.length > 0;
@@ -104,6 +113,8 @@
     if (dose.some(d => d.mixed)) s.warnings.push(`第 ${dose.filter(d => d.mixed).map(d => d.no).join('、')} 節的紀錄裡有兩種研究階段，請核對。`);
     const off = dose.filter(d => d.clockOff).map(d => d.no);
     if (off.length) s.warnings.push(`第 ${off.join('、')} 節學生裝置的時間和伺服器差很多，課前探試的階段歸屬和教學分鐘可能不準。請檢查裝置的時間和時區（臺北）。`);
+    const quick = phases.filter((h, i) => i && h.at - phases[i - 1].at < DAY);
+    if (quick.length) s.warnings.push(`${quick.map(h => day(h.at)).join('、')} 不到一天內換了兩個階段，請確認是不是按錯。`);
     const early = points.filter(p => p.phase === 'maintain' && s.lastBC && p.at - s.lastBC < 7 * DAY);
     if (early.length) s.warnings.push(`${early.map(p => p.date).join('、')} 的探試離最後一節 BC 教學不到 7 天，卻記成維持期。如果這是階段結束後的另行探試，應屬於 BC。`);
     return s;
@@ -144,7 +155,7 @@
     if (phase === 'BC') {
       // 第一次達到條件就算達到，之後多做的探試不會讓它變回「還沒」
       const bc = s.by.BC, met = bc.findIndex((_, i) => i + 1 >= RULES.bcMin && bc.slice(i + 1 - RULES.last, i + 1).every(v => v >= RULES.bcTarget)) + 1;
-      const checks = [check(bc.length >= RULES.bcMin, `BC 階段至少 5 個資料點（現在 ${bc.length} 點）`), check(met > 0, met ? `第 ${met} 點時已連續 3 點達 80%（${bc.slice(met - RULES.last, met).join('、')}）` : `連續 3 點達 80%（最近：${bc.slice(-RULES.last).join('、') || '還沒有資料點'}）`)];
+      const checks = [check(bc.length >= RULES.bcMin, `BC 階段至少 5 個資料點（現在 ${bc.length} 點）`), check(met > 0, met ? `第 ${met} 點時已連續 3 點達 80%（${bc.slice(met - RULES.last, met).join('、')}）` : bc.length < RULES.bcMin ? '有 5 個資料點以後，連續 3 點達 80%' : `連續 3 點達 80%（最近：${bc.slice(-RULES.last).join('、') || '還沒有資料點'}）`)];
       return { next: 'maintain', checks, notes, ready: checks.every(c => c.ok) };
     }
     return { next: '', checks: [], notes, ready: false };
@@ -218,7 +229,7 @@
     return `<div class="scn-panel"><h3>${esc(s.code)}${s.role === 'standby' ? '（候補）' : ''}　${esc(PH[s.phase] || '未設定階段')}</h3>
       ${s.warnings.map(w => `<p class="warn">⚠️ ${esc(w)}</p>`).join('')}${s.points.length ? chart(s, from, to) : '<p>還沒有探試資料點。</p>'}
       ${checks}${t.notes.map(n => `<p>${esc(n)}</p>`).join('')}${weeks}<p>類化評量：基線期 ${f.genA}／2 次，維持／類化期 ${f.genM}／2 次。</p>${scope}
-      <details><summary>探試資料點（${s.all.length} 次）</summary>${s.all.length ? table(['日期', '節', '歸屬階段', '首次提交正確率', '獨立完成步驟', '自行修正', '有效題數', '備註'], s.all.map(p => [p.date, v(p.no), esc(PH[p.phase]), pc(p.accuracy), pc(p.independent), p.errorSteps === 0 ? '無修正機會' : `${pc(p.selfCorrection)}（${v(p.corrected)}／${v(p.errorSteps)}）`, `${v(p.valid)}／${v(p.items)}`, esc([p.skip && '不列入：' + p.skip, p.stopped && `老師提早結束，${p.unanswered} 題沒作答（算錯）`, p.recorded && p.recorded !== p.phase && '施測時設定為 ' + (PH[p.recorded] || p.recorded)].filter(Boolean).join('；'))])) : ''}</details>
+      <details><summary>探試資料點（${s.all.length} 次）</summary>${s.all.length ? table(['日期', '節', '歸屬階段', '首次提交正確率', '獨立完成步驟', '自行修正', '有效題數', '備註'], s.all.map(p => [p.date, v(p.no), esc(PH[p.phase]), pc(p.accuracy), pc(p.independent), p.errorSteps === 0 ? '無修正機會' : `${pc(p.selfCorrection)}（${v(p.corrected)}／${v(p.errorSteps)}）`, `${v(p.valid)}／${v(p.items)}`, esc([p.skip && '不列入：' + p.skip, p.recorded && p.recorded !== p.phase && '施測時設定為 ' + (PH[p.recorded] || p.recorded)].filter(Boolean).join('；'))])) : ''}</details>
       <details><summary>每節教學劑量（${s.dose.length} 節）</summary>${s.dose.length ? table(['節', '日期', '階段', '教學分鐘', '最長停頓', '探試分鐘', '練習題數', '示範', '一起做', '自己做', '獨立完成', '教師提示', '每題提示率', '口語／手勢／示範／實物', '教師接手', '小方支持階段', '活動'], s.dose.map(d => [d.no + (d.invalid ? '（作廢）' : ''), d.date, esc(d.phase || '未設定'), d.minutes, d.idle, d.probeMinutes || '—', d.items, d.demo, d.together, d.self, d.independent, d.prompts, v(d.promptRate), Object.keys(LEVELS).map(k => d.level[k]).join('／'), d.takeovers, d.stages.map(x => STAGE[x] || esc(x)).join('、') || '—', acts(d.acts)]))
         + '<h4>B 和 BC 的劑量是不是一樣（每節中位數，不含作廢）</h4>' + table(['階段', '節數', '教學分鐘', '練習題數', '示範題數', '獨立完成題數', '每題提示率'], doseSummary(s).map(d => [d.phase, d.sessions, v(d.minutes), v(d.items), v(d.demo), v(d.independent), v(d.promptRate)])) : '<p>還沒有教學紀錄。</p>'}</details></div>`;
   }
@@ -292,11 +303,11 @@
       <div class="actions"><button type="button" id="y3Points">下載探試資料點 CSV</button><button type="button" id="y3Dose">下載每節教學劑量 CSV</button></div>
       <details><summary>計算方式</summary><ul>
         <li>階段歸屬：探試在課前做，歸到「先前接受的教學條件」。例如切換到 B 當天課前的探試仍算 A。</li>
-        <li>平穩或下降：最近 3 點的斜率不大於 0。</li>
-        <li>教學分鐘：第一筆到最後一筆操作的時間，扣掉探試。最長停頓很長時，請對照教師紀錄。</li>
+        <li>平穩或下降：最近 3 點的最後一點不高於第一點。</li>
+        <li>教學分鐘：第一筆到最後一筆操作的時間，扣掉探試。沒有做完的探試以 15 分鐘計。最長停頓很長時，請對照教師紀錄。</li>
         <li>獨立完成：自己做，沒有用提示、沒有看示範、沒有答錯，老師也沒有提示或接手的題目；加上數字和單位都對的「自己挑戰」題。</li>
         <li>每題提示率：教師提示次數（口語、手勢、示範、實物）除以練習題數。教師接手另外計。</li>
-        <li>作廢的節次，不算接受過那個階段的教學。</li><li>老師提早結束的探試，沒作答的題目算錯，仍列入；不想列入請把那一節作廢。</li><li>作廢的節次、有效題數不足的探試，不列入轉換條件。</li></ul></details>
+        <li>作廢的節次，不算接受過那個階段的教學。</li><li>老師提早結束、還有題目沒做的探試，不列入。時間到沒作答的題目算錯，仍列入。</li><li>作廢的節次、有效題數不足的探試，不列入轉換條件。</li></ul></details>
       ${extra ? outsideHtml() : '<p class="warn">⚠️ 讀不到同時事件紀錄，請重新整理。</p>'}
       ${sync.length ? `<details><summary>各次轉期的同步探試</summary><p class="subtle">轉期時，還在基線期的學生和候補學生也要探試。表中是最接近轉期日的一次。</p>${table(['轉期', '日期', '還在基線期的學生'], sync.map(m => [`${esc(m.code)} 轉入 ${m.phase}`, m.date, m.others.map(o => `${esc(o.code)}：${o.date ? `${o.date}（差 ${o.days} 天）` : '沒有探試'}`).join('<br>') || '—']))}</details>` : ''}
       ${list.map(s => drawStudent(s, from, to)).join('')}`;
