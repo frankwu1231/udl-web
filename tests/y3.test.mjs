@@ -77,6 +77,18 @@ test('退回前一階段要請主持人確認，下一位也不能自動判定�
   assert.equal(Y.transition(cur, [cur]).ready, true); assert.equal(Y.transition(cur, [dup, cur]).ready, false);
 });
 
+test('同一天連續切換：保留 B 的進入時間並提醒；誤按再改回，用原來的進入時間', () => {
+  const s = l => Y.student({ code: 'T01-S01', history: hist(...l) }), a = s([['A', 1], ['B', 7], ['B', 7.01], ['BC', 7.05]]), b = s([['A', 1], ['B', 7], ['BC', 7.1], ['B', 7.11]]), c = s([['A', 1], ['BC', 7], ['B', 7.01]]);
+  assert.equal(a.enteredB, T0 + 7 * DAY - MIN); assert.equal(a.phase, 'BC'); assert.ok(a.warnings.some(w => /不到一天內換了兩個階段/.test(w)));
+  assert.equal(b.enteredB, T0 + 7 * DAY - MIN); assert.equal(b.phase, 'B'); assert.equal(b.enteredBC, null); assert.equal(b.back, false);
+  assert.deepEqual([c.phase, c.enteredBC, c.back], ['B', null, false]);
+});
+
+test('老師提早結束、還有題目沒做的探試不列入；都做完才按結束、或時間到的照算', () => {
+  const p = (n, status, unanswered) => run(n, 20, { status, summary: { firstSubmitAccuracy: 20, dataPoint: true, unanswered } }), s = Y.student({ code: 'T01-S01', runs: [p(1, 'stopped', 8), p(2, 'stopped', 0), p(3, 'timeout', 3)] });
+  assert.deepEqual(plain(s.all.map(x => x.skip)), ['老師提早結束，8 題沒做', '', '']);
+});
+
 test('教學劑量：扣掉探試、題數分類、教師提示與獨立完成', () => {
   const events = [
     ev(1, 'BC', -2, '進入步驟'),                                    // 探試前只打開頁面
@@ -116,6 +128,11 @@ test('轉期的同步探試與活動範圍；按錯階段又改回來時，進�
   assert.deepEqual(sync.map(m => [m.phase, m.others[0].days]), [['B', 2], ['BC', 1]]);
 });
 
+test('同時事件發生時的研究階段：跨階段都列、研究開始以前是空的', () => {
+  const s = Y.student({ code: 'T01-S01', history: hist(['A', 1], ['B', 7], ['BC', 12]) }), d = n => new Date(T0 + n * DAY + 8 * 3600000).toISOString().slice(0, 10), at = (a, b = a) => plain(Y.phasesDuring(s, d(a), d(b)));
+  assert.deepEqual(at(0), []); assert.deepEqual(at(3), ['A']); assert.deepEqual(at(5, 8), ['A', 'B']); assert.deepEqual(at(7), ['B']); assert.deepEqual(at(1, 40), ['A', 'B', 'BC']);
+});
+
 // ---------- API 與畫面 ----------
 const ready = fs.existsSync(new URL('../dist/server/index.js', import.meta.url));
 let chromium = null; try { ({ chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright')); } catch { /* 略過 */ }
@@ -134,6 +151,16 @@ test('名單 API：只有主持人能用，檢查格式並留歷程', { skip: !r
   for (const bad of [{ ...good, students: [good.students[0], good.students[0]] }, { ...good, students: [{ code: ['T01-S01'], role: 'formal', ws: '' }] }, { ...good, students: [{ code: 'x', role: 'formal', ws: '' }] }, { ...good, sets: ['<b>'] }, { students: [null], sets: [] }, {}]) assert.equal((await call('/api/study/y3', bad)).status, 400);
   assert.ok((await call('/api/study/y3', undefined, 'other@example.test')).status >= 401); assert.ok((await call('/api/study/y3-events?student=T01-S01&ws=T01', undefined, 'other@example.test')).status >= 401);
   assert.equal((await call('/api/study/y3-events?student=bad&ws=T01')).status, 400); assert.deepEqual((await call('/api/study/y3-events?student=T01-S01&ws=T01')).data, { rows: [], truncated: false });
+});
+
+test('同時事件 API：檢查欄位、刪除只做標記、只有主持人能用', { skip: !ready }, async () => {
+  const { call } = await site(), url = '/api/study/y3-outside', good = { student: 'T01-S01', kind: 'class', fromDay: '2026-03-02', toDay: '2026-03-06', area: 'yes', minutes: 80, note: '原班教長方形面積' };
+  assert.equal((await call(url, good)).status, 200); assert.equal((await call(url, { ...good, minutes: null, note: '' })).status, 200);
+  for (const bad of [{ student: 'x' }, { student: ['T01-S01'] }, { kind: 'z' }, { fromDay: '2026-02-30' }, { toDay: '2026-03-01' }, { area: '' }, { minutes: -1 }, { minutes: 1.5 }, { note: '<b>' }, { note: '字'.repeat(101) }]) assert.equal((await call(url, { ...good, ...bad })).status, 400, JSON.stringify(bad));
+  const [first] = (await call(url)).data.rows; assert.equal(first.note, good.note); assert.equal(first.voidAt, null);
+  assert.equal((await call(url, { void: first.id })).status, 200); assert.equal((await call(url, { void: 999 })).status, 404);
+  const rows = (await call(url)).data.rows; assert.equal(rows.length, 2, '刪除後原始紀錄還在'); assert.ok(rows.find(r => r.id === first.id).voidAt);
+  assert.ok((await call(url, undefined, 'other@example.test')).status >= 401); assert.ok((await call(url, good, 'other@example.test')).status >= 401);
 });
 
 test('研究管理頁：第三年區塊顯示資料點、轉換條件與劑量', { skip: !ready || !chromium }, async t => {
@@ -156,6 +183,13 @@ test('研究管理頁：第三年區塊顯示資料點、轉換條件與劑量',
   assert.match(text, /T01-S01\s+BC 加入小老師小方\s+7／5／5／0\s+✓ 可以轉入維持／類化期/); assert.match(text, /T01-S02\s+A 基線\s+10／0／0／0\s+✓ 可以轉入B/);
   assert.equal(await page.$$eval('#y3Out svg', l => l.length), 2); assert.equal(await page.$$eval('#y3Out svg:first-of-type .y3-dot', l => l.length), 27);
   const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#y3Dose')]); const csv = fs.readFileSync(await dl.path(), 'utf8'); assert.equal(csv.trim().split('\r\n').length, 12); assert.match(csv, /"教學分鐘"/);
+  // 同時事件：新增、圖上出現、刪除要按兩次
+  await page.click('#y3Outside summary'); await page.fill('#y3oFrom', '2026-03-10'); await page.fill('#y3oTo', '2026-03-09'); await page.click('#y3oAdd');
+  await page.waitForFunction(() => /結束不能早於開始/.test(document.querySelector('#y3oMsg')?.textContent || ''));
+  await page.fill('#y3oTo', '2026-03-14'); await page.fill('#y3oNote', '原班教到長方形面積'); await page.click('#y3oAdd'); await page.waitForSelector('[data-y3-void]');
+  assert.match(await page.$eval('#y3Outside', e => e.innerText), /T01-S01\s+2026-03-10～2026-03-14\s+原班教學\s+有\s+—\s+原班教到長方形面積\s+B、BC/); assert.equal(await page.$$eval('.y3-event', l => l.length), 1);
+  if (process.env.LAYOUT_SHOTS) await (await page.$('#y3Out')).screenshot({ path: process.env.LAYOUT_SHOTS + '/y3o.png' });
+  await page.click('[data-y3-void]'); assert.equal(await page.$$eval('.y3-event', l => l.length), 1); await page.click('[data-y3-void]'); await page.waitForFunction(() => !document.querySelector('.y3-event') && document.querySelector('#y3Outside'));
   // 切換階段後，第三年區塊跟著更新
   await page.fill('#phaseStudent', 'T01-S02'); await page.selectOption('#phaseStudentSel', 'B'); await page.click('#phaseStudentSave');
   await page.waitForFunction(() => /T01-S02\s+B 網站/.test(document.querySelector('#y3Out')?.innerText || ''));

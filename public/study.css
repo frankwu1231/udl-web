@@ -22,3 +22,6 @@
 .y3-checks{list-style:none;padding:0}.y3-checks li{margin:4px 0}.y3-ok{color:#1d6b33;font-weight:700}.y3-wait{color:#5a6880}
 #y3Section fieldset{border:1px solid #ccd9ec;border-radius:8px;margin:10px 0}#y3Section summary{cursor:pointer;font-weight:700;padding:8px 0}
 #y3Section td:nth-child(2){white-space:nowrap}
+.y3-event{fill:#8393ab}#y3Outside button{min-height:40px}
+#y3Outside .study-grid>*{min-width:0}#y3Outside .study-grid input,#y3Outside .study-grid select{width:100%;min-width:0;box-sizing:border-box}
+@media(min-width:701px){#y3Outside .study-grid label:has(#y3oNote){grid-column:span 3}}
