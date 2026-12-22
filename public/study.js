@@ -30,7 +30,7 @@
       <p id="phaseMsg" class="msg" role="status">${esc(note)}</p><button type="button" id="phaseCsv">下載階段切換歷程 CSV</button>`;
     const save = async (kind, participant, phase) => {
       if (!phase) return;
-      try { await S.api('/api/study/phases', { kind, participant, phase }); drawPhases(`✓ ${participant} 切換到 ${S.PHASE[phase]}`); if (kind === 'teacher') window.areaY2.draw(); }
+      try { await S.api('/api/study/phases', { kind, participant, phase }); drawPhases(`✓ ${participant} 切換到 ${S.PHASE[phase]}`); if (kind === 'teacher') window.areaY2.draw(); else window.areaY3?.draw?.(); }
       catch { $('phaseMsg').textContent = '沒有存成功，請檢查代號。'; }
     };
     box.querySelectorAll('[data-phase-teacher]').forEach(s => s.onchange = () => save('teacher', s.dataset.phaseTeacher, s.value));
@@ -151,7 +151,7 @@
     $('probeFile').onchange = async () => {
       const f = $('probeFile').files[0]; if (!f) return;
       let set; try { set = JSON.parse(await f.text()); } catch { $('probeMsg').textContent = '這個檔案不是 JSON。'; return; }
-      try { const out = await S.api('/api/study/probe-sets', set); drawProbes('✓ 已匯入 ' + out.id); }
+      try { const out = await S.api('/api/study/probe-sets', set); drawProbes('✓ 已匯入 ' + out.id); window.areaY3?.draw?.(); }
       catch (e) { $('probeMsg').textContent = e.message === 'version_locked' ? '這個代號和版本已經匯入過，內容鎖定。要修改請換版本號。' : '格式不對（正式探試每份要 10 題、題型比例固定），沒有匯入。'; }
     };
   }
