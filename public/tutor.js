@@ -18,7 +18,7 @@
 
   // 答過、猜過的存在這個分頁：重新整理後接著做，不重問，示範的題末對照也不缺列
   const KEEP = 'tutor-progress-v40';
-  try { const d = JSON.parse(sessionStorage.getItem(KEEP)); if (d) { asked = new Set(d.asked); predicted = new Set(d.predicted); d.guesses.forEach(([k, v]) => guesses.set(k, v)); } } catch { /* 沒有就從頭 */ }
+  try { const d = JSON.parse(sessionStorage.getItem(KEEP)); if ([d?.asked, d?.predicted, d?.guesses].every(Array.isArray)) { asked = new Set(d.asked); predicted = new Set(d.predicted); d.guesses.forEach(g => { if (Array.isArray(g) && Array.isArray(g[1])) guesses.set(g[0], g[1]); }); } } catch { /* 沒有就從頭 */ }
   const keep = () => { try { sessionStorage.setItem(KEEP, JSON.stringify({ asked: [...asked], predicted: [...predicted], guesses: [...guesses] })); } catch { /* 空間不足時只留本頁 */ } };
   const research = () => window.areaResearch;
   const stage = () => { const r = research(); if (!r || !api || !r.active?.() || r.phase?.() !== 'BC') return ''; return r.tutorStage?.(api.act()) || ''; };
