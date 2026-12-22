@@ -182,6 +182,9 @@ if(url.pathname==='/api/study/direction')return request.method==='GET'?studyDire
 if(url.pathname==='/api/study/export')return request.method==='GET'?studyExport(request,env,who):json({error:'method'},405);
 if(url.pathname==='/api/study/scenarios')return request.method==='GET'||request.method==='POST'?studyScenarios(request,env,who):json({error:'method'},405);
 if(url.pathname==='/api/study/scenario-summaries')return studyScenarioSummaries(request,env,who,url);
+if(url.pathname==='/api/study/scenario-check')return request.method==='GET'||request.method==='POST'?studyScenarioCheck(request,env,who,url):json({error:'method'},405);
+if(url.pathname==='/api/study/teachers')return request.method==='GET'||request.method==='POST'?studyTeachers(request,env,who):json({error:'method'},405);
+if(url.pathname==='/api/study/y2')return request.method==='GET'?studyY2(request,env,who):json({error:'method'},405);
 if(url.pathname==='/api/study/assignments')return request.method==='POST'?studyAssign(request,env,who):json({error:'method'},405);
 if(url.pathname==='/api/scenario'||url.pathname.startsWith('/api/scenario/'))return scenarioRoutes(request,env,who,url.pathname.slice(14));
 if(url.pathname==='/api/probe/sets')return request.method==='GET'?probeSets(request,env,who):json({error:'method'},405);
@@ -378,7 +381,7 @@ const DEFAULT_RULES={lowAcc:60,highAcc:80,indep:80,minItems:5,upN:3,downN:2,main
 const RULE_LIMITS={lowAcc:[0,100],highAcc:[0,100],indep:[0,100],minItems:[1,20],upN:[1,10],downN:[1,10],maintainN:[1,10],summaryChars:[100,600],stageUp:[0,100],stageDown:[0,100],stageN:[1,10],handsOnN:[1,20],teacherWait:[3,60],tutorChars:[10,40],showAdvice:[0,1]};
 // 第 29 版：實驗參數鎖定。前導試做後主持人按「鎖定」，把模型、提示詞版本、判準門檻與字數上限存成快照。
 // 鎖定期間：判準不能改；AI 的模型或提示詞版本和快照不同時一律改用固定內容（不讓不同的工具混進正式資料）。解鎖要寫理由，留下歷程。
-const SITE_VERSION='v40';
+const SITE_VERSION='v41';
 const PROMPT_VERSIONS=()=>({hint:HINT_PROMPT_VERSION,summary:SUMMARY_PROMPT_VERSION,tutor:TUTOR_PROMPT_VERSION});
 function aiSnapshot(env){const m=modelConfig(env);return {provider:m?.provider||'',model:m?.model||''};}
 async function studyLock(env){try{const row=await env.DB.prepare('SELECT value_json FROM study_config WHERE key = ?').bind('lock').first();return row?JSON.parse(row.value_json):{locked:false,history:[]};}catch{return {locked:false,history:[]};}}
@@ -387,7 +390,7 @@ async function lockMismatch(env,task,provider,model,promptVersion){if(!env.DB)re
 if(s.provider!==provider||s.model!==model)return 'locked_model';if((s.promptVersions||{})[task]!==promptVersion)return 'locked_prompt';return '';}
 async function studyRules(env){try{const row=await env.DB.prepare('SELECT value_json FROM study_config WHERE key = ?').bind('rules').first();const v=row?JSON.parse(row.value_json):{};return {...DEFAULT_RULES,...v};}catch{return {...DEFAULT_RULES};}}
 async function currentPhase(env,kind,participant){try{const row=await env.DB.prepare('SELECT phase, at FROM participant_phases WHERE kind = ? AND participant = ? ORDER BY at DESC, id DESC LIMIT 1').bind(kind,participant).first();return row?row.phase:'';}catch{return '';}}
-// AI 摘要的開關依教師個別的研究階段：基線期關、介入期與追蹤期開；還沒設定階段時開著（非研究使用）
+// AI 摘要的開關依教師個別的研究階段：基線期關、介入期與維持期（資料值 followup）開；還沒設定階段時開著（非研究使用）
 const summaryAllowed=phase=>phase!=='baseline';
 
 // ---------- 指標與應有方向（同一份程式給真實學生與標準化情境用） ----------
@@ -505,12 +508,13 @@ if(type==='decisions'){const {results}=await env.DB.prepare('SELECT d.assignment
 return json({error:'invalid_input'},400);}catch{return json({error:'research_storage_unavailable'},503);}}
 
 // ---------- 標準化紀錄情境（教師探試） ----------
-// 格式：{id, version, title, scenarios:[{id, title, act, settings, expected?, sessions:[{no, events:[網站的紀錄列]}]}]}
-const SET_ID=/^[A-Za-z0-9_-]{1,30}$/,EXPECTED=new Set(['increase','decrease','advance','maintain','insufficient']);
+// 格式：{id, version, title, scenarios:[{id, title, act, settings, expected?, accept?（第 41 版：專家認可的替代方向）, sessions:[{no, events:[網站的紀錄列]}]}]}
+const SET_ID=/^[A-Za-z0-9_-]{1,30}$/,EXPECTED=new Set(['increase','decrease','advance','maintain','insufficient']),ADJUST=new Set(['increase','decrease','advance']);
 function validEventRow(e){if(!e||typeof e!=='object'||Array.isArray(e)||Object.keys(e).length>40)return false;return Object.entries(e).every(([k,v])=>k.length<=30&&(v===null||typeof v==='boolean'||typeof v==='number'&&Number.isFinite(v)||typeof v==='string'&&v.length<=1500));}
 function validScenarioSet(s){if(!s||typeof s!=='object'||Array.isArray(s)||!SET_ID.test(s.id)||typeof s.version!=='string'||!/^[A-Za-z0-9._-]{1,20}$/.test(s.version)||!safeText(s.title,60)||!Array.isArray(s.scenarios)||s.scenarios.length<1||s.scenarios.length>10)return false;
 const ids=new Set();for(const c of s.scenarios){if(!c||typeof c!=='object'||!SET_ID.test(c.id)||ids.has(c.id)||!safeText(c.title,40)||!ACT_IDS.includes(c.act)||!Array.isArray(c.sessions)||c.sessions.length<1||c.sessions.length>12)return false;ids.add(c.id);
 if(c.settings!==undefined&&!validOverride(c.settings))return false;if(c.expected!==undefined&&!(Array.isArray(c.expected)&&c.expected.length===c.sessions.length&&c.expected.every(x=>EXPECTED.has(x))))return false;
+if(c.accept!==undefined&&!(Array.isArray(c.accept)&&c.accept.length<=3&&c.accept.every(x=>ADJUST.has(x))))return false;
 for(const [i,x] of c.sessions.entries())if(!x||x.no!==i+1||!Array.isArray(x.events)||x.events.length>400||!x.events.every(validEventRow))return false;}return true;}
 const setKey=s=>s.id+'@'+s.version;
 async function setRow(env,id){const row=await env.DB.prepare('SELECT id, version, title, set_json FROM scenario_sets WHERE id = ?').bind(id).first();if(!row)return null;try{return {...row,set:JSON.parse(row.set_json)};}catch{return null;}}
@@ -520,7 +524,53 @@ const asg=(await env.DB.prepare('SELECT a.id, a.set_id AS setId, a.teacher, a.pr
 if(!sameOrigin(request))return json({error:'origin'},403);const s=await readJson(request,950000);if(!validScenarioSet(s))return json({error:'invalid_scenario_set'},400);
 // 版本鎖定：同一個 id@version 匯入後不能覆蓋，要改內容就換版本號
 try{await env.DB.prepare('INSERT INTO scenario_sets (id,version,title,set_json,created_at) VALUES (?,?,?,?,?)').bind(setKey(s),s.version,s.title,JSON.stringify(s),Date.now()).run();}catch{return json({error:'version_locked'},409);}
-return json({ok:true,id:setKey(s)});}
+return json({ok:true,id:setKey(s),check:checkScenarioSet(s,await studyRules(env))});}
+// 第 41 版：正式情境組的條件（116 計畫書第二年依變項）：5 個情境、每個 7 節；4 個需調整（三種方向都要有）、1 個維持；
+// 需調整的情境 2 個在第 3 節、2 個在第 4 節首次符合規則，之後到第 7 節方向不變。觸發節次依目前的判準計算，只提醒，不擋匯入。
+function checkScenarioSet(set,rules){const problems=[],scenarios=set.scenarios.map(c=>{
+const byRule=c.sessions.map((_,i)=>expectedDirection(c.sessions.slice(0,i+1).map(x=>({no:x.no,...sessionMetrics(x.events,c.act)})),rules,1)),expected=c.expected||byRule;
+const i=expected.findIndex(x=>ADJUST.has(x)),trigger=i<0?null:i+1,direction=i<0?'':expected[i],stable=i<0||expected.slice(i).every(x=>x===direction),low=c.sessions.filter(x=>sessionMetrics(x.events,c.act).items<rules.minItems).map(x=>x.no);
+if(c.sessions.length!==7)problems.push(`${c.id}：有 ${c.sessions.length} 節，應該是 7 節`);
+if(!stable)problems.push(`${c.id}：第 ${trigger} 節觸發後，應有方向又改變`);
+if(i<0&&expected.at(-1)!=='maintain')problems.push(`${c.id}：到最後一節仍是資料不足，不算維持情境`);
+if(trigger&&trigger!==3&&trigger!==4)problems.push(`${c.id}：在第 ${trigger} 節觸發，應該是第 3 或第 4 節`);
+if(low.length)problems.push(`${c.id}：第 ${low.join('、')} 節完成題數不到 ${rules.minItems} 題，不算有效節次`);
+if(c.expected&&JSON.stringify(c.expected)!==JSON.stringify(byRule))problems.push(`${c.id}：檔案寫的應有方向和依判準算出來的不同`);
+return {id:c.id,title:c.title,sessions:c.sessions.length,trigger,direction,stable,expected,byRule};});
+const need=scenarios.filter(c=>c.trigger),at=n=>need.filter(c=>c.trigger===n).length;
+if(scenarios.length!==5)problems.push(`有 ${scenarios.length} 個情境，應該是 5 個`);
+if(need.length!==4)problems.push(`需調整的情境有 ${need.length} 個，應該是 4 個`);
+if(at(3)!==2||at(4)!==2)problems.push(`第 3 節觸發 ${at(3)} 個、第 4 節觸發 ${at(4)} 個，應該各 2 個`);
+const missing=[...ADJUST].filter(d=>!need.some(c=>c.direction===d));if(missing.length)problems.push('缺少應有方向：'+missing.map(d=>({increase:'增加支持',decrease:'減少支持',advance:'進階'})[d]).join('、'));
+return {ok:!problems.length,problems,scenarios};}
+async function studyScenarioCheck(request,env,who,url){if(!isResearcher(who))return notResearcher(who);if(!env.DB)return json({error:'research_storage_unavailable'},503);
+if(request.method==='GET'){const row=await setRow(env,url.searchParams.get('set')||'');return row?json({check:checkScenarioSet(row.set,await studyRules(env))}):json({error:'unknown_set'},404);}
+if(!sameOrigin(request))return json({error:'origin'},403);const s=await readJson(request,950000);if(!validScenarioSet(s))return json({error:'invalid_scenario_set'},400);
+return json({check:checkScenarioSet(s,await studyRules(env)),exists:!!await setRow(env,setKey(s))});}
+// 第 41 版：參與教師名單（正式／候補／退出、介入順序）。整份存一筆，每次改都留歷程；不影響教師能不能登入
+const TEACHER_ROLES=new Set(['main','standby','out']);
+async function teacherRoster(env){const row=await env.DB.prepare('SELECT value_json FROM study_config WHERE key = ?').bind('teachers').first();return row?JSON.parse(row.value_json):{list:[],history:[]};}
+async function studyTeachers(request,env,who){if(!isResearcher(who))return notResearcher(who);if(!env.DB)return json({error:'research_storage_unavailable'},503);
+const old=await teacherRoster(env);if(request.method==='GET')return json(old);if(!sameOrigin(request))return json({error:'origin'},403);
+const b=await readJson(request,4096),list=b?.list,note=typeof b?.note==='string'?b.note.trim().slice(0,100):'';
+if(!Array.isArray(list)||list.length>12||!list.every(t=>t&&TEACHER_CODE.test(t.teacher)&&TEACHER_ROLES.has(t.role)&&whole(t.order,12))||/[<>]/.test(note))return json({error:'invalid_input'},400);
+const main=list.filter(t=>t.role==='main').map(t=>t.order);if(new Set(list.map(t=>t.teacher)).size!==list.length||main.includes(0)||new Set(main).size!==main.length)return json({error:'invalid_input'},400);
+const clean=list.map(t=>({teacher:t.teacher,role:t.role,order:t.role==='main'?t.order:0})),next={list:clean,history:[...(old.history||[]),{at:Date.now(),by:who.ws,note,list:clean}].slice(-100)};
+await env.DB.prepare('INSERT INTO study_config (key,value_json,updated_at) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json,updated_at=excluded.updated_at').bind('teachers',JSON.stringify(next),Date.now()).run();return json(next);}
+// 第 41 版：第二年計分總表、轉換條件與同步探試要用的原始資料；計算在 public/study-y2.js
+async function studyY2(request,env,who){if(!isResearcher(who))return notResearcher(who);if(!env.DB)return json({error:'research_storage_unavailable'},503);
+const all=async sql=>(await env.DB.prepare(sql).all()).results;
+try{const rules=await studyRules(env),stored=new Map((await all("SELECT key, value_json AS v FROM study_config WHERE key LIKE 'setcheck:%'")).flatMap(x=>{try{const ok=JSON.parse(x.v)?.ok;return typeof ok==='boolean'?[[x.key.slice(9),ok]]:[];}catch{return [];}})),live=new Map();
+const assignments=await all('SELECT id, set_id AS setId, teacher, probe, phase, created_at AS createdAt FROM scenario_assignments ORDER BY created_at, id');
+// 第 41 版以前的指派沒有存檢查結果，用目前的判準檢查
+for(const a of assignments){if(!stored.has(a.id)&&!live.has(a.setId)){const row=await setRow(env,a.setId);live.set(a.setId,!!row&&checkScenarioSet(row.set,rules).ok);}a.setOk=stored.has(a.id)?stored.get(a.id):live.get(a.setId);}
+return json({now:Date.now(),roster:await teacherRoster(env),showAdvice:rules.showAdvice,
+phases:await all("SELECT participant AS teacher, phase, at FROM participant_phases WHERE kind = 'teacher' ORDER BY at, id"),
+sets:await all('SELECT id, title FROM scenario_sets ORDER BY created_at, id'),
+assignments,
+scenarios:(await all("SELECT s.id AS setId, json_extract(c.value,'$.id') AS scenario, json_array_length(c.value,'$.sessions') AS sessions, json_extract(c.value,'$.accept') AS accept FROM scenario_sets s, json_each(s.set_json,'$.scenarios') c WHERE s.id IN (SELECT set_id FROM scenario_assignments)")).map(x=>({...x,accept:x.accept?JSON.parse(x.accept):[]})),
+decisions:await all('SELECT assignment_id AS assignment, scenario_id AS scenario, session_no AS sessionNo, direction, expected, ai_on AS aiOn, raw_viewed AS rawViewed, saved_at AS savedAt, active_ms AS activeMs, total_ms AS totalMs FROM scenario_decisions ORDER BY assignment_id, scenario_id, session_no')});}
+catch{return json({error:'research_storage_unavailable'},503);}}
 // 第 29 版：情境摘要預先產生 → 主持人審核（可改字，但改後一樣要通過數字與用語檢查）→ 固定。教師端只看固定版本
 function scenarioSlots(set){return set.scenarios.flatMap(c=>c.sessions.map((_,i)=>({scenario:c.id,title:c.title,act:c.act,upTo:i+1})));}
 function scenarioFacts(c,upTo){return summaryFacts(c.sessions.slice(Math.max(0,upTo-7),upTo).map(x=>({no:x.no,rows:x.events})),c.act);}
@@ -544,11 +594,14 @@ await env.DB.prepare("UPDATE scenario_summaries SET text = ?, edited = ?, status
 if((await studyLock(env)).locked)return json({error:'experiment_locked'},409);if(!cur)return json({error:'not_generated'},409);
 await env.DB.prepare("UPDATE scenario_summaries SET status = 'draft', approved_at = NULL, approved_by = NULL WHERE set_id = ? AND scenario_id = ? AND up_to = ?").bind(b.set,c.id,b.upTo).run();return json({ok:true});}
 async function studyAssign(request,env,who){if(!isResearcher(who))return notResearcher(who);if(!sameOrigin(request))return json({error:'origin'},403);if(!env.DB)return json({error:'research_storage_unavailable'},503);
-const b=await readJson(request,512);if(!b||typeof b.setId!=='string'||!TEACHER_CODE.test(b.teacher)||!safeText(b.probe,20))return json({error:'invalid_input'},400);if(!await setRow(env,b.setId))return json({error:'unknown_set'},404);
+const b=await readJson(request,512);if(!b||typeof b.setId!=='string'||!TEACHER_CODE.test(b.teacher)||!safeText(b.probe,20))return json({error:'invalid_input'},400);const set=await setRow(env,b.setId);if(!set)return json({error:'unknown_set'},404);
 // 平衡輪替：同一位老師不重複使用同一組情境
 if(await env.DB.prepare('SELECT id FROM scenario_assignments WHERE teacher = ? AND set_id = ?').bind(b.teacher,b.setId).first())return json({error:'set_already_used'},409);
 const id='a_'+crypto.randomUUID().replaceAll('-','').slice(0,16),phase=await currentPhase(env,'teacher',b.teacher)||'';
-await env.DB.prepare('INSERT INTO scenario_assignments (id,set_id,teacher,probe,phase,created_at) VALUES (?,?,?,?,?,?)').bind(id,b.setId,b.teacher,b.probe,phase,Date.now()).run();return json({ok:true,id,phase});}
+await env.DB.prepare('INSERT INTO scenario_assignments (id,set_id,teacher,probe,phase,created_at) VALUES (?,?,?,?,?,?)').bind(id,b.setId,b.teacher,b.probe,phase,Date.now()).run();
+// 第 41 版：存下指派當時情境組合不合格，計分時一起看；之後改判準不影響這一次。沒存到也不擋指派，計分時改用當下的判準檢查
+try{const c=checkScenarioSet(set.set,await studyRules(env));await env.DB.prepare('INSERT INTO study_config (key,value_json,updated_at) VALUES (?,?,?)').bind('setcheck:'+id,JSON.stringify({ok:c.ok,problems:c.problems.slice(0,20)}),Date.now()).run();}catch{/* 見上 */}
+return json({ok:true,id,phase});}
 
 // 教師端：只看到已經輪到的節次；看不到應有方向
 async function myAssignment(env,who,id){if(!/^a_[a-f0-9]{16}$/.test(id))return null;const a=await env.DB.prepare('SELECT id, set_id AS setId, teacher, probe, phase FROM scenario_assignments WHERE id = ?').bind(id).first();if(!a||a.teacher!==who.ws)return null;const row=await setRow(env,a.setId);return row?{...a,set:row.set,title:row.title}:null;}

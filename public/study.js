@@ -13,7 +13,7 @@
     try { const me = await S.api('/api/session'); if (!me.authenticated) { location.href = '/'; return; } if (!me.teacher || me.test) { $('status').textContent = '這一頁只給研究人員（主持人帳號）使用。'; return; } }
     catch { $('status').textContent = '讀不到登入狀態。'; return; }
     $('status').textContent = ''; $('body').hidden = false;
-    drawPhases(); drawLock(); drawRules(); drawScenarios(); drawProbes(); drawDirection(); drawAi(); drawExport();
+    drawPhases(); window.areaY2.draw(); drawLock(); drawRules(); drawScenarios(); drawProbes(); drawDirection(); drawAi(); drawExport();
   }
 
   // ---------- 研究階段：第二年依教師、第三年依學生，每次切換都留時間與操作者 ----------
@@ -23,14 +23,14 @@
     const cur = (kind, who) => (data.current.find(c => c.kind === kind && c.participant === who) || {}).phase || '';
     const opts = (kind, sel) => `<option value="">（未設定）</option>` + data.phases[kind].map(p => `<option value="${p}"${p === sel ? ' selected' : ''}>${S.PHASE[p]}</option>`).join('');
     const students = data.current.filter(c => c.kind === 'student');
-    box.innerHTML = `<h2>🧭 研究階段</h2><p class="subtle">第二年依教師切換（基線期關閉 AI 摘要，介入期與追蹤期開啟）；第三年依學生切換（A、B、BC、維持期）。切換會記下時間。</p>
+    box.innerHTML = `<h2>🧭 研究階段</h2><p class="subtle">第二年依教師切換（基線期關閉 AI 摘要，介入期與維持期開啟）；第三年依學生切換（A、B、BC、維持期）。切換會記下時間。</p>
       <h3>教師</h3><div class="table-scroll"><table class="study-table"><thead><tr><th>教師代號</th><th>目前階段</th><th>切換到</th></tr></thead><tbody>${TEACHERS.map(t => `<tr><td>${t}</td><td>${esc(S.PHASE[cur('teacher', t)] || '未設定')}</td><td><select data-phase-teacher="${t}">${opts('teacher', cur('teacher', t))}</select></td></tr>`).join('')}</tbody></table></div>
       <h3>學生</h3><div class="study-grid"><label>學生代號<input id="phaseStudent" placeholder="T01-S01" maxlength="7"></label><label>階段<select id="phaseStudentSel">${opts('student', '')}</select></label></div><button type="button" id="phaseStudentSave">切換學生階段</button>
       ${students.length ? `<table class="study-table"><thead><tr><th>學生</th><th>目前階段</th></tr></thead><tbody>${students.map(s => `<tr><td>${esc(s.participant)}</td><td>${esc(S.PHASE[s.phase])}</td></tr>`).join('')}</tbody></table>` : ''}
       <p id="phaseMsg" class="msg" role="status">${esc(note)}</p><button type="button" id="phaseCsv">下載階段切換歷程 CSV</button>`;
     const save = async (kind, participant, phase) => {
       if (!phase) return;
-      try { await S.api('/api/study/phases', { kind, participant, phase }); drawPhases(`✓ ${participant} 切換到 ${S.PHASE[phase]}`); }
+      try { await S.api('/api/study/phases', { kind, participant, phase }); drawPhases(`✓ ${participant} 切換到 ${S.PHASE[phase]}`); if (kind === 'teacher') window.areaY2.draw(); }
       catch { $('phaseMsg').textContent = '沒有存成功，請檢查代號。'; }
     };
     box.querySelectorAll('[data-phase-teacher]').forEach(s => s.onchange = () => save('teacher', s.dataset.phaseTeacher, s.value));
@@ -76,14 +76,16 @@
     $('rulesReset').onclick = async () => { await save(data.defaults); drawRules(); };
   }
 
+  // 第 41 版：情境組的觸發節次檢查結果
+  const checkHtml = c => `<p class="${c.ok ? '' : 'warn'}">${c.ok ? '✓ 符合正式探試的條件：4 個需調整（第 3、4 節觸發各 2 個）、1 個維持，觸發後方向不變。' : '不符合正式探試的條件：'}</p>${c.ok ? '' : `<ul>${c.problems.map(p => `<li>${esc(p)}</li>`).join('')}</ul>`}<div class="table-scroll"><table class="study-table"><thead><tr><th>情境</th><th>觸發節次</th><th>方向</th><th>每一節的應有方向</th></tr></thead><tbody>${c.scenarios.map(x => `<tr><td>${esc(x.title)}</td><td>${x.trigger ? '第 ' + x.trigger + ' 節' : '不觸發'}</td><td>${x.trigger ? S.DIRECTION[x.direction] : S.DIRECTION[x.expected.at(-1)]}</td><td>${x.expected.map((d, i) => `${i + 1} ${S.DIRECTION[d]}`).join('、')}</td></tr>`).join('')}</tbody></table></div>`;
   // ---------- 情境探試：匯入（版本鎖定）、指派、進度 ----------
   async function drawScenarios(note = {}) {
     const box = $('scenarioSection');
     let data; try { data = await S.api('/api/study/scenarios'); } catch { box.textContent = '讀不到情境組。'; return; }
     box.innerHTML = `<h2>🧪 情境探試（標準化紀錄情境）</h2>
       <p class="subtle">情境組是一個 JSON 檔（格式見「第26版_研究地基說明」）。同一個代號和版本匯入後就鎖定，不能覆蓋；要修改請換版本號。</p>
-      <label>匯入情境組（.json）<input type="file" id="setFile" accept="application/json,.json"></label><p id="setMsg" class="msg" role="status">${esc(note.set || '')}</p>
-      <h3>情境組</h3>${data.sets.length ? `<table class="study-table"><thead><tr><th>代號@版本</th><th>名稱</th><th>匯入時間</th></tr></thead><tbody>${data.sets.map(s => `<tr><td>${esc(s.id)}</td><td>${esc(s.title)}</td><td>${esc(time(s.createdAt))}</td></tr>`).join('')}</tbody></table>` : '<p>還沒有情境組。</p>'}
+      <label>匯入情境組（.json）<input type="file" id="setFile" accept="application/json,.json"></label><p id="setMsg" class="msg" role="status">${esc(note.set || '')}</p><div id="setPre">${note.pre || ''}</div>
+      <h3>情境組</h3>${data.sets.length ? `<table class="study-table"><thead><tr><th>代號@版本</th><th>名稱</th><th>匯入時間</th><th>觸發節次</th></tr></thead><tbody>${data.sets.map(s => `<tr><td>${esc(s.id)}</td><td>${esc(s.title)}</td><td>${esc(time(s.createdAt))}</td><td><button type="button" data-set-check="${esc(s.id)}">檢查</button></td></tr>`).join('')}</tbody></table><div id="setCheck"></div>` : '<p>還沒有情境組。</p>'}
       <h3>指派給教師</h3><div class="study-grid"><label>情境組<select id="asgSet">${data.sets.map(s => `<option value="${esc(s.id)}">${esc(s.id)}</option>`).join('')}</select></label><label>教師<select id="asgTeacher">${TEACHERS.map(t => `<option>${t}</option>`).join('')}</select></label><label>第幾次探試<input id="asgProbe" maxlength="20" placeholder="例如：P1"></label></div>
       <button type="button" id="asgSave"${data.sets.length ? '' : ' disabled'}>指派</button><p id="asgMsg" class="msg" role="status">${esc(note.asg || '')}</p>
       <h3>AI 摘要預先產生與審核</h3><p class="subtle">每個情境、每一節的摘要先在這裡產生，主持人讀過、需要時改字，按「核可」後就固定，每位老師看到同一段文字。改字後一樣要通過檢查（數字要在紀錄裡找得到、不寫建議）。實驗鎖定期間，沒有核可的節次不呼叫 AI，老師看到網站的固定格式。</p>
@@ -93,12 +95,18 @@
     $('setFile').onchange = async () => {
       const f = $('setFile').files[0]; if (!f) return;
       let set; try { set = JSON.parse(await f.text()); } catch { $('setMsg').textContent = '這個檔案不是 JSON。'; return; }
-      try { const out = await S.api('/api/study/scenarios', set); drawScenarios({ set: '✓ 已匯入 ' + out.id }); }
-      catch (e) { $('setMsg').textContent = e.message === 'version_locked' ? '這個代號和版本已經匯入過，內容鎖定。要修改請換版本號。' : '格式不對，沒有匯入。'; }
+      const failed = e => { $('setPre').innerHTML = ''; $('setMsg').textContent = e.message === 'version_locked' ? '這個代號和版本已經匯入過，內容鎖定。要修改請換版本號。' : '格式不對，沒有匯入。'; };
+      const save = async () => { try { const out = await S.api('/api/study/scenarios', set); drawScenarios({ set: '✓ 已匯入 ' + out.id, pre: checkHtml(out.check) }); window.areaY2.draw(); } catch (e) { failed(e); } };
+      // 第 41 版：匯入後不能改，所以先檢查觸發節次；不符合正式條件時先列出來，由主持人決定要不要匯入
+      let pre; try { pre = await S.api('/api/study/scenario-check', set); } catch (e) { failed(e); return; }
+      if (pre.exists) { failed(new Error('version_locked')); return; }
+      if (pre.check.ok) { save(); return; }
+      $('setMsg').textContent = '還沒匯入：這組情境不符合正式探試的條件。'; $('setPre').innerHTML = checkHtml(pre.check) + '<button type="button" id="setForce">仍要匯入（練習或試用）</button>'; $('setForce').onclick = save;
     };
+    box.querySelectorAll('[data-set-check]').forEach(b => b.onclick = async () => { try { $('setCheck').innerHTML = `<h4>${esc(b.dataset.setCheck)}</h4>` + checkHtml((await S.api('/api/study/scenario-check?set=' + encodeURIComponent(b.dataset.setCheck))).check); } catch { $('setCheck').textContent = '讀不到這組情境。'; } });
     if ($('sumLoad')) { $('sumLoad').onclick = () => drawSummaries($('sumSet').value); $('sumAll').onclick = () => generateAll($('sumSet').value); }
     $('asgSave').onclick = async () => {
-      try { const out = await S.api('/api/study/assignments', { setId: $('asgSet').value, teacher: $('asgTeacher').value, probe: $('asgProbe').value.trim() }); drawScenarios({ asg: `✓ 已指派（教師目前階段：${S.PHASE[out.phase] || '未設定'}）` }); }
+      try { const out = await S.api('/api/study/assignments', { setId: $('asgSet').value, teacher: $('asgTeacher').value, probe: $('asgProbe').value.trim() }); drawScenarios({ asg: `✓ 已指派（教師目前階段：${S.PHASE[out.phase] || '未設定'}）` }); window.areaY2.draw(); }
       catch (e) { $('asgMsg').textContent = e.message === 'set_already_used' ? '這位老師已經用過這組情境（各次探試要用不重複的情境組）。' : '請填「第幾次探試」。'; }
     };
   }
@@ -179,7 +187,7 @@
   function drawExport() {
     const box = $('exportSection');
     box.innerHTML = `<h2>⬇ 研究匯出（CSV）</h2><p class="subtle">文字欄位開頭是 = + - @ 時會加上 '，避免 Excel 當成公式。只有代號，沒有姓名。</p>
-      <div class="actions"><button type="button" id="expDecisions">情境探試：每節決策</button><button type="button" id="expScenario">情境探試：每個情境的反應延遲與決策時間</button><button type="button" id="expProbes">探試：每次施測</button><button type="button" id="expProbeItems">探試：每題每步</button><button type="button" id="expTutor">小老師小方：支持階段變更</button><button type="button" id="expAi">AI 輸出全文</button><button type="button" id="expChanges">真實學生的設定變更（所有教師）</button></div><h3>研究紀錄篩選匯出</h3><div class="study-grid"><label>學生代號（空白＝全部）<input id="evStudent" placeholder="T01-S01" maxlength="7"></label><label>研究階段<select id="evPhase"><option value="">全部</option>${['A', 'B', 'BC', 'maintain', 'baseline', 'intervention', 'followup'].map(p => `<option value="${p}">${S.PHASE[p]}</option>`).join('')}</select></label><label>從第幾節<input id="evFrom" type="number" min="1" value="1"></label><label>到第幾節<input id="evTo" type="number" min="1" placeholder="最後"></label></div>
+      <div class="actions"><button type="button" id="expDecisions">情境探試：每節決策</button><button type="button" id="expScenario">情境探試：每個情境的反應延遲與決策時間</button><button type="button" id="expProbes">探試：每次施測</button><button type="button" id="expProbeItems">探試：每題每步</button><button type="button" id="expTutor">小老師小方：支持階段變更</button><button type="button" id="expAi">AI 輸出全文</button><button type="button" id="expChanges">真實學生的設定變更（所有教師）</button></div><h3>研究紀錄篩選匯出</h3><div class="study-grid"><label>學生代號（空白＝全部）<input id="evStudent" placeholder="T01-S01" maxlength="7"></label><label>研究階段<select id="evPhase"><option value="">全部</option>${['A', 'B', 'BC', 'maintain', 'baseline', 'intervention', 'followup'].map(p => `<option value="${p}">${p === 'followup' ? '維持期（依教師）' : p === 'maintain' ? '維持期（依學生）' : S.PHASE[p]}</option>`).join('')}</select></label><label>從第幾節<input id="evFrom" type="number" min="1" value="1"></label><label>到第幾節<input id="evTo" type="number" min="1" placeholder="最後"></label></div>
       <button type="button" id="expSessions">每一節（含作廢）</button> <button type="button" id="expEvents">匯出篩選後的研究紀錄</button> <button type="button" id="expMonitor">自我監控指標（每題）</button><p id="expMsg" class="msg" role="status"></p>`;
     const get = async type => { try { return (await S.api('/api/study/export?type=' + type)).rows; } catch { $('expMsg').textContent = '匯出失敗。'; return null; } };
     const consistent = r => ['increase', 'decrease', 'advance', 'maintain'].includes(r.expected) ? (r.direction === r.expected ? '是' : '否') : '不計';
@@ -188,7 +196,7 @@
       S.download(`scenario_decisions_${today()}.csv`, S.toCsv([['教師', '探試', '指派時階段', '情境組', '情境', '節次', '決定', '調整內容', '教師方向', '應有方向', '方向一致', '主要理由', '補充', 'AI摘要開啟', '用了AI摘要', '回查原始紀錄', '本節出現時間', '儲存時間', '總經過毫秒', '主動操作毫秒', '等AI毫秒'],
         ...rows.map(r => [r.teacher, r.probe, S.PHASE[r.phase] || r.phase, r.setId, r.scenario, r.sessionNo, r.decision, r.changes, S.DIRECTION[r.direction] || r.direction, S.DIRECTION[r.expected] || r.expected, consistent(r), S.REASON[r.reason] || r.reason, r.note, r.aiOn ? '是' : '否', r.aiUsed ? '是' : '否', r.rawViewed ? '是' : '否', new Date(r.shownAt).toISOString(), new Date(r.savedAt).toISOString(), r.totalMs, r.activeMs, r.aiWaitMs])]));
     };
-    // 每個情境：規則一致回應率、反應延遲（觸發節次到第一次方向一致的節數）、決策時間（首次呈現到最後一次儲存）
+    // 每個情境：需調整節次的方向一致率（計畫書的「規則一致回應率」只看觸發節次，在第二年計分總表）、反應延遲（觸發節次到第一次方向一致的節數）、決策時間（首次呈現到最後一次儲存）
     $('expScenario').onclick = async () => {
       const rows = await get('decisions'); if (!rows) return;
       const groups = new Map(); for (const r of rows) { const k = r.assignment + '|' + r.scenario; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); }
@@ -200,7 +208,7 @@
           trigger ? trigger.sessionNo : '', trigger ? S.DIRECTION[trigger.expected] : '', first ? first.sessionNo : '', trigger ? (first ? first.sessionNo - trigger.sessionNo : '未調整') : '',
           Math.max(...list.map(r => r.savedAt)) - Math.min(...list.map(r => r.shownAt)), list.reduce((n, r) => n + r.activeMs, 0), list.reduce((n, r) => n + r.aiWaitMs, 0), list.filter(r => r.aiUsed).length, list.filter(r => r.rawViewed).length];
       });
-      S.download(`scenario_summary_${today()}.csv`, S.toCsv([['教師', '探試', '指派時階段', '情境組', '情境', '已決策節數', '需調整的節數', '方向一致節數', '規則一致回應率(%)', '應維持的節數', '其中維持', '觸發節次', '觸發方向', '第一次方向一致的節次', '反應延遲(節)', '決策總經過毫秒', '主動操作毫秒', '等AI毫秒', '用AI摘要的節數', '回查原始紀錄的節數'], ...out]));
+      S.download(`scenario_summary_${today()}.csv`, S.toCsv([['教師', '探試', '指派時階段', '情境組', '情境', '已決策節數', '需調整的節數', '方向一致節數', '需調整節次的方向一致率(%)', '應維持的節數', '其中維持', '觸發節次', '觸發方向', '第一次方向一致的節次', '反應延遲(節)', '決策總經過毫秒', '主動操作毫秒', '等AI毫秒', '用AI摘要的節數', '回查原始紀錄的節數'], ...out]));
     };
     const pct = v => v ?? '';
     $('expProbes').onclick = async () => {
