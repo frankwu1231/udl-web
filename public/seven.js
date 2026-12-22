@@ -218,9 +218,10 @@
     return P().makeProblem(level(), index, Math.random, opts);
   }
   const judgedWrong = new Set();
+  let shownText = {};   // 小老師小方階段：每一步答對時的答案文字
   function startQuestion() {
     calc = {}; phase = 'plan'; paper = null;
-    judgedWrong.clear();
+    judgedWrong.clear(); shownText = {};
     answers = carry ? { method: carry.method } : {};
     startedAt = 0;   // 還沒按「開始」：離開或重新整理不記「中途離開」，也不用掉題號
     checked = new Set(); orders = {}; frame = 0; tiles = []; revealed = {}; lineOk = false; dragFrom = null; aiMsg = {}; videoOpen = new Set(); stuckOpen = null; stuckNote = {};
@@ -249,7 +250,7 @@
     const draftPaper = paper && { ...paper, value: formatMsg(paper.value) ? '' : paper.value };
     const d = { key: runKey(), run, calc, phase, paper: draftPaper, stageIndex, index, cycle, page, pProblem, pState, answers: fields, checked: [...checked],
       orders, frame, tiles, revealed, lineOk, hintLevel, hintsUsed, errors, goal, method, carry, retryQ, fadeFull, startedAt,
-      entered: [...entered], tried2: [...tried2], nudged: [...nudged], worked: workedSet && [...workedSet], firstAction, deadClicks, shownAt };
+      entered: [...entered], tried2: [...tried2], nudged: [...nudged], worked: workedSet && [...workedSet], firstAction, deadClicks, shownAt, ...(Object.keys(shownText).length ? { shownText } : {}) };
     try { sessionStorage.setItem(RUN_KEY, JSON.stringify(d)); } catch { /* 第 40 版：暫存空間不足時只留本頁。 */ }
   }
   function loadRun() {
@@ -259,20 +260,20 @@
     if (!d || d.key !== runKey()) return false;
     ({ run, phase, paper, stageIndex, index, cycle, page, pProblem, pState, orders, frame, tiles, revealed, lineOk, hintLevel,
       hintsUsed, errors, goal, method, carry, retryQ, fadeFull, startedAt, firstAction, deadClicks, shownAt } = d);
-    calc = d.calc || {}; answers = d.answers; checked = new Set(d.checked); entered = new Set(d.entered);
+    shownText = d.shownText || {}; calc = d.calc || {}; answers = d.answers; checked = new Set(d.checked); entered = new Set(d.entered);
     tried2 = new Set(d.tried2); nudged = new Set(d.nudged); workedSet = d.worked && new Set(d.worked);
     return true;
   }
   function saveDraft() {
     if (extended()) return saveRun();
     if (!draftable()) return;
-    try { if (phase === 'solve') sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ type, index, cycle, problem: pProblem, state: pState, answers, checked: [...checked], page, hintLevel, goal, method, errors, hintsUsed, tried2: [...tried2], nudged: [...nudged], startedAt })); else sessionStorage.removeItem(DRAFT_KEY); } catch { /* 無法暫存就算了 */ }
+    try { if (phase === 'solve') sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ type, index, cycle, problem: pProblem, state: pState, answers, checked: [...checked], page, hintLevel, goal, method, errors, hintsUsed, tried2: [...tried2], nudged: [...nudged], startedAt, ...(Object.keys(shownText).length ? { shownText } : {}) })); else sessionStorage.removeItem(DRAFT_KEY); } catch { /* 無法暫存就算了 */ }
   }
   function loadDraft() {
     if (!draftable()) return false;
     let d; try { d = JSON.parse(sessionStorage.getItem(DRAFT_KEY) || 'null'); } catch { d = null; }
     if (!d || d.type !== type || !d.problem) return false;
-    pProblem = d.problem; pState = d.state || {}; answers = d.answers || {}; checked = new Set(d.checked || []); index = d.index || 0;
+    shownText = d.shownText || {}; pProblem = d.problem; pState = d.state || {}; answers = d.answers || {}; checked = new Set(d.checked || []); index = d.index || 0;
     hintLevel = Array.isArray(d.hintLevel) ? d.hintLevel : hintLevel; goal = d.goal || goal; method = d.method || method; startedAt = d.startedAt || Date.now();
     // 同一題：題號、答錯和提示的次數都接著算（題號不要因為重新整理加 1）
     if (d.cycle) cycle = d.cycle; errors = d.errors || 0; hintsUsed = d.hintsUsed || 0; tried2 = new Set(d.tried2 || []); nudged = new Set(d.nudged || []);
@@ -288,7 +289,7 @@
     if (autoVoice) { autoVoice = null; window.speechSynthesis?.cancel(); }
   }
   document.addEventListener('click', e => {
-    if (e.target.closest?.('button,[role="button"]')) cancelAutoRead();
+    if (e.target.closest?.('button,[role="button"]') && !e.target.closest('#tutor')) cancelAutoRead();   // 點小方的選項不打斷題目朗讀
   }, true);
   function readWhenReady() {
     if (!pendingRead || document.querySelector('[data-auto-playing], [data-slot][data-auto], dialog[open]')) return;
@@ -1149,6 +1150,10 @@
     return answers.unit === 'cm2' ? null : { code: 'unit', obs: 'unitLength', msg: fb.unit[answers.unit] };
   }
 
+  // 題末對照用：只要看得懂的文字。鋪方格、剪開再拼這類動手做的步驟沒有文字答案，回傳空白
+  const readable = t => String(t).split('、').filter(x => x && !/^[a-z][A-Za-z0-9]*$/.test(x)).join('、');
+  const shownAnswer = s => readable(answerText(s));
+
   // 把學生的作答轉成看得懂的文字，寫進紀錄
   function answerText(s, code) {
     const first = s === 0 && firstJudge();
@@ -1197,7 +1202,7 @@
       if (!recorded) log('步驟檢核', { activity: s + 1, correct: !r, outcome: r ? 'wrong' : 'correct', issue: r ? r.code : 'none', obs: r ? r.obs || 'other' : '', hintLevel: hintLevel[s], firstTry: !records.some(x => x.cycle === cycle && x.event === '步驟檢核' && x.activity === s + 1 && x.actId === type) && !(hintLevel[s] > 0), choice: r ? answerText(s, r.code) : undefined });
       if (r && hintLevel[s] >= 2) tried2.add(s);
       if (r) { ok = false; if (!recorded) errors++; checked.delete(s); if (hintLevel[s] < 3 && mode() !== 'probe') { hintLevel[s]++; log('自動提示', { activity: s + 1, hintLevel: hintLevel[s] }); if (settings.hintGate && hintPending === false) hintPending = s; } }
-      else checked.add(s);
+      else { checked.add(s); if (window.areaTutor?.stage?.()) shownText[s] = shownAnswer(s); }   // 題末對照要用選項的文字；到完成畫面時選項已經不在，先記下來
     }
     const msgs = {}, tried = {};   // tried：這次的錯答案，讓小幫手認出「同一個答案又試一次」
     for (const s of list) { const r = checked.has(s) ? null : issue(s); msgs[s] = r; if (r) tried[s] = r.code + '|' + answerText(s, r.code); }
@@ -1439,7 +1444,7 @@
         const askTeacher = records.filter(x => x.cycle === cycle && x.actId === type && x.event === '卡住時選擇' && x.askTeacher === 1).length;
         log('整題完成', { askTeacher, ...(next ? {} : { again: true }), ...(type === 'mixAP' ? { mixOrder: pProblem.order, mixIndex: pProblem.seq } : {}), activity: 7, maxHintLevel: Math.max(...hintLevel), hints: r.hints, errors, goal: r.goal, goalKind: settings.goalKind, goalMet: r.watched ? false : r.met, watched: !!r.watched, selfMet: answers.selfMet || '', confidence: answers.confidence || '', firstTry: r.firstTry, steps: r.steps, secs, badges, dimensions: dims(), firstActionSecs: firstAction, deadClicks });
         // 第 26 版第四階段：題末對照用的快照（小方的正確作品＝這一題每一步最後的答案；學生第一次的作答從紀錄找）
-        if (window.areaTutor?.stage?.()) { const snap = titles().map((t, s) => { const first = records.find(x => x.cycle === cycle && x.actId === type && x.event === '步驟檢核' && x.activity === s + 1); return { step: s + 1, title: t, answer: first ? answerText(s) : '', first: first && !first.correct ? first.choice || '' : '' }; }); snap.cycle = cycle; tutorWait = true; window.areaTutor.done(snap, () => { tutorWait = false; if (tutorThen) { const t = tutorThen; tutorThen = null; t(); } }); }
+        if (window.areaTutor?.stage?.()) { const snap = titles().map((t, s) => { const first = records.find(x => x.cycle === cycle && x.actId === type && x.event === '步驟檢核' && x.activity === s + 1 && !(x.part === '選線' && x.correct)); return { step: s + 1, title: t, answer: first ? shownText[s] || '做完了' : '', wrong: !!first && !first.correct, first: first && !first.correct ? readable(first.choice || '') || '還沒做好' : '' }; }); snap.cycle = cycle; tutorWait = true; window.areaTutor.done(snap, () => { tutorWait = false; if (tutorThen) { const t = tutorThen; tutorThen = null; t(); } }); }
         carry = { cycle, reason: chosenText('reason'), method: answers.nextMethod, cause: !r.met ? answers.cause : '', badges, fadeMsg: adjustFade(!retryQ) };
         retryQ = !next;
         log('反思與下一輪調整', { activity: 7, choice: `目標：${probe ? '小測驗' : goalItem ? goalItem[1] : '做完就好'}；結果：${resultLine(r).replace('我的結果：', '')}；自己判斷：${answers.selfMet ? chosenText('selfMet') : '—'}；原因：${answers.cause ? chosenText('cause') : '—'}；幫助我的：${chosenText('reason')}；下一題：${chosenText('nextMethod')}${answers.myReflection ? '；有寫給老師的話' : ''}${voices[cycle] ? '；有錄音' : ''}`, judgment: answers.selfMet || '', reason: carry.reason, cause: answers.cause || '', studentWords: answers.myReflection || '', wroteWords: !!answers.myReflection, nextMethod: carry.method, nextAction: next ? '新題' : '重試' });
@@ -1851,7 +1856,7 @@
   // ---------- 閱讀輔助：注音、字級、高對比（學生自己切換的會蓋過老師的預設） ----------
   // 換下一位學生：清掉上一位的紀錄、題號、逐步留空進度和閱讀輔助，從第 1 題重新開始
   function resetStudent() {
-    readKey = ''; cancelAutoRead();
+    readKey = ''; cancelAutoRead(); window.areaTutor?.newStudent();
     run = freshRun(); stageIndex = 0; paper = null; phase = 'plan'; workedSet = null; practice = null;
     records = []; saveRecords(); doneBase = 0; cycle = 1; index = 0; startedAt = 0;   // 第 28 版：新學生還沒按「開始」，重新整理不算一題
     keepProblem = false; pProblem = null; voices = {}; fadeFull = false; retryQ = false; carry = null;
