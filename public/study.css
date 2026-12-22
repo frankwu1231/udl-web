@@ -17,3 +17,8 @@
 .msg{min-height:1.4em}
 @media(max-width:700px){.study-table{font-size:14px}}
 .study-section .warn,#lockSection .warn{color:#b42318;font-weight:600}
+/* 第 42 版：第三年學生端研究流程 */
+.y3-chart{display:block;width:100%;max-width:860px;height:auto;margin:8px 0;font-size:12px}.y3-chart text{fill:#40506a}.y3-chart .y3-name{font-weight:700;fill:#1d2b45}.y3-grid{stroke:#e3e9f2}.y3-axis{stroke:#8393ab}.y3-phase{stroke:#40506a;stroke-dasharray:5 4}.y3-line{fill:none;stroke:#2157da;stroke-width:2}.y3-dot{fill:#2157da;stroke:#fff;stroke-width:2}
+.y3-checks{list-style:none;padding:0}.y3-checks li{margin:4px 0}.y3-ok{color:#1d6b33;font-weight:700}.y3-wait{color:#5a6880}
+#y3Section fieldset{border:1px solid #ccd9ec;border-radius:8px;margin:10px 0}#y3Section summary{cursor:pointer;font-weight:700;padding:8px 0}
+#y3Section td:nth-child(2){white-space:nowrap}

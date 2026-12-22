@@ -179,6 +179,8 @@ if(url.pathname==='/api/study/config')return request.method==='GET'||request.met
 if(url.pathname==='/api/study/lock')return studyLockRoute(request,env,who);
 if(url.pathname==='/api/study/phases')return request.method==='GET'||request.method==='POST'?studyPhases(request,env,who):json({error:'method'},405);
 if(url.pathname==='/api/study/direction')return request.method==='GET'?studyDirection(request,env,who):json({error:'method'},405);
+if(url.pathname==='/api/study/y3')return studyY3(request,env,who);
+if(url.pathname==='/api/study/y3-events')return request.method==='GET'?studyY3Events(request,env,who):json({error:'method'},405);
 if(url.pathname==='/api/study/export')return request.method==='GET'?studyExport(request,env,who):json({error:'method'},405);
 if(url.pathname==='/api/study/scenarios')return request.method==='GET'||request.method==='POST'?studyScenarios(request,env,who):json({error:'method'},405);
 if(url.pathname==='/api/study/scenario-summaries')return studyScenarioSummaries(request,env,who,url);
@@ -381,7 +383,7 @@ const DEFAULT_RULES={lowAcc:60,highAcc:80,indep:80,minItems:5,upN:3,downN:2,main
 const RULE_LIMITS={lowAcc:[0,100],highAcc:[0,100],indep:[0,100],minItems:[1,20],upN:[1,10],downN:[1,10],maintainN:[1,10],summaryChars:[100,600],stageUp:[0,100],stageDown:[0,100],stageN:[1,10],handsOnN:[1,20],teacherWait:[3,60],tutorChars:[10,40],showAdvice:[0,1]};
 // 第 29 版：實驗參數鎖定。前導試做後主持人按「鎖定」，把模型、提示詞版本、判準門檻與字數上限存成快照。
 // 鎖定期間：判準不能改；AI 的模型或提示詞版本和快照不同時一律改用固定內容（不讓不同的工具混進正式資料）。解鎖要寫理由，留下歷程。
-const SITE_VERSION='v41';
+const SITE_VERSION='v42';
 const PROMPT_VERSIONS=()=>({hint:HINT_PROMPT_VERSION,summary:SUMMARY_PROMPT_VERSION,tutor:TUTOR_PROMPT_VERSION});
 function aiSnapshot(env){const m=modelConfig(env);return {provider:m?.provider||'',model:m?.model||''};}
 async function studyLock(env){try{const row=await env.DB.prepare('SELECT value_json FROM study_config WHERE key = ?').bind('lock').first();return row?JSON.parse(row.value_json):{locked:false,history:[]};}catch{return {locked:false,history:[]};}}
@@ -796,3 +798,21 @@ if(!await tutorQuota(env,who.ws)){await logAi(env,{task:'tutor',workspace:who.ws
 const out=await aiGateway(env,{task:'tutor',quota:false,ws:who.ws,subject:b.event,input,promptVersion:TUTOR_PROMPT_VERSION,system,user,maxTokens:120,check:t=>!t||t.length>limit?'too_long':HAS_NUM(t)?'number':new RegExp(banned.replaceAll('、','|')).test(t)?'banned_word':'',fallback:fixed});
 return json({text:out.text,source:out.source,model:out.model,promptVersion:out.promptVersion});}
 async function tutorExport(env){const {results}=await env.DB.prepare('SELECT workspace, student, act, from_stage AS fromStage, to_stage AS toStage, session_no AS sessionNo, reason, detail_json AS detail, at FROM tutor_stage_changes ORDER BY at, id LIMIT 20000').all();return results;}
+
+// ---------- 第 42 版：第三年學生端研究流程（計算在 public/study-y3.js，這裡只存名單、給紀錄） ----------
+// 名單依進入介入的順序；存在 study_config 的 key「y3」，每次修改留歷程。遞補學生會在實驗期間發生，所以鎖定時仍可改
+async function studyY3Config(env){const row=await env.DB.prepare('SELECT value_json FROM study_config WHERE key = ?').bind('y3').first();const v=row?JSON.parse(row.value_json):{};return {students:v.students||[],sets:v.sets||[],history:v.history||[]};}
+function validY3(b){if(!b||typeof b!=='object'||!Array.isArray(b.students)||b.students.length>8||!Array.isArray(b.sets)||b.sets.length>20)return false;
+if(!b.students.every(s=>s&&typeof s==='object'&&typeof s.code==='string'&&STUDENT_CODE.test(s.code)&&['formal','standby'].includes(s.role)&&typeof s.ws==='string'&&s.ws.length<=80&&!/[<>]/.test(s.ws)))return false;
+return new Set(b.students.map(s=>s.code)).size===b.students.length&&b.sets.every(x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,30}@[A-Za-z0-9._-]{1,20}$/.test(x))&&new Set(b.sets).size===b.sets.length;}
+async function studyY3(request,env,who){if(!isResearcher(who))return notResearcher(who);if(!env.DB)return json({error:'research_storage_unavailable'},503);
+try{if(request.method==='GET')return json({config:await studyY3Config(env)});if(request.method!=='POST')return json({error:'method'},405);if(!sameOrigin(request))return json({error:'origin'},403);
+const b=await readJson(request,8192);if(!validY3(b))return json({error:'invalid_input'},400);const old=await studyY3Config(env),at=Date.now(),students=b.students.map(({code,role,ws})=>({code,role,ws})),sets=[...b.sets];
+const config={students,sets,history:[...old.history,{at,by:who.ws||who.role,students,sets}].slice(-50)};
+await env.DB.prepare('INSERT INTO study_config (key,value_json,updated_at) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json,updated_at=excluded.updated_at').bind('y3',JSON.stringify(config),at).run();return json({ok:true,config});}catch{return json({error:'research_storage_unavailable'},503);}}
+// 一位學生在一個工作區的操作紀錄（只給計算需要的欄位）
+const Y3_LIMIT=50000;
+async function studyY3Events(request,env,who){if(!isResearcher(who))return notResearcher(who);if(!env.DB)return json({error:'research_storage_unavailable'},503);const q=new URL(request.url).searchParams,student=q.get('student')||'',ws=q.get('ws')||'';if(!STUDENT_CODE.test(student)||!ws||ws.length>80)return json({error:'invalid_input'},400);
+try{const {results}=await env.DB.prepare("SELECT data_json FROM research_events WHERE workspace = ? AND student = ? AND sheet = '操作紀錄' AND session_no IS NOT NULL ORDER BY time, rid LIMIT ?").bind(ws,student,Y3_LIMIT+1).all();
+const rows=results.slice(0,Y3_LIMIT).map(r=>{try{const {time,sessionNo,sessionId,phase,event,mode,actId,cycle,step,correct,detail}=JSON.parse(r.data_json);return {time,sessionNo,sessionId,phase,event,mode,actId,cycle,step,correct,detail};}catch{return null;}}).filter(Boolean);
+return json({rows,truncated:results.length>Y3_LIMIT});}catch{return json({error:'research_storage_unavailable'},503);}}
