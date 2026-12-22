@@ -3891,3 +3891,42 @@ test('小老師小方：找高先選對線、第一次長度填錯，題末對�
   assert.deepEqual([ev.at(-1).different, ev.at(-1).correct], [[4], false]);
   assert.deepEqual(p.errors, []); await page.context().close();
 });
+test('小老師小方：學生頁實際做完的題目，第三年「每節教學劑量」算得一樣', { skip: skip || !distReady }, async () => {
+  const doseFor = async p => {
+    await p.page.$eval('#researchFlush', b => b.click()); await p.page.waitForTimeout(600);
+    const s = await p.page.context().newPage(); await s.goto(base + '/study.html'); await s.waitForFunction(() => window.areaY3);
+    return s.evaluate(async c => { const ev = (await (await fetch('/api/teacher/research?student=' + c)).json()).events[0], r = await (await fetch(`/api/study/y3-events?student=${c}&ws=${encodeURIComponent(ev.workspace || 'main')}`)).json(); return window.areaY3.doseOf(r.rows, [], []); }, p.code);
+  };
+  const clearMood = async page => { await page.waitForTimeout(400); await page.evaluate(() => { const d = document.querySelector('#researchMood[open]'); d && [...d.querySelectorAll('button')].at(-1).click(); }); };
+  // 陪做：第 1 題先錯後對並有 1 次教師手勢提示，第 2 題全部自己做對
+  const p = await tutorStudent('mixAP', 'guided', { modeLadder: false, lessonGoal: 0, paperLast: 0, mixReview: 0 }), { page } = p;
+  for (const n of [1, 2]) {
+    if (n === 2) { await clearMood(page); await p.start(); }
+    const k = await mixKey(p);
+    if (n === 1) { await page.click('[data-tp="gesture"]'); await p.choose('judge', k.bad); await p.check(); }
+    await p.choose('judge', k.judge); await p.check(); await p.next(); await clearMood(page);
+    await p.choose('formula', k.formula); await page.fill('#answer', k.answer); await p.check(); await p.next(); await clearMood(page);
+    await p.choose('unit', k.unit); await p.check(); await p.next(); await clearMood(page);
+    await p.choose('reason', 'alone'); await p.choose('nextMethod', 'mark'); await page.click('#new'); await page.waitForSelector('#tutorCompare[open]'); await page.click('#tutorCompareDone'); await page.waitForTimeout(200);
+  }
+  await clearMood(page); const [d, ...more] = await doseFor(p); assert.equal(more.length, 0);
+  assert.deepEqual([d.phase, d.mixed, d.items, d.demo, d.self, d.independent, d.prompts, d.level.gesture, d.stages, d.acts], ['BC', false, 2, 0, 2, 1, 1, 1, ['guided'], ['mixAP']]);
+  assert.deepEqual(p.errors, []); await page.context().close();
+  // 示範：看小方做完一題，算示範題，不算獨立完成
+  const q = await tutorStudent('perimeter', 'demo', { modeLadder: false, lessonGoal: 0, paperLast: 0, mixReview: 0 });
+  for (let i = 0; i < 4; i++) { await q.page.waitForSelector('#tutorBubble:not([hidden]) [data-tutor]'); await q.page.click('#tutorBubble [data-tutor]'); await q.page.click(`[data-demo="${i}"]`); await q.page.waitForFunction(() => !document.querySelector('#next').classList.contains('locked')); await q.next(); await clearMood(q.page); }
+  await q.choose('reason', 'hint').catch(() => {}); await q.page.evaluate(() => { for (const g of ['reason', 'nextMethod']) if (!document.querySelector(`[data-choice="${g}"][aria-pressed="true"]`)) document.querySelector(`[data-choice="${g}"]`)?.click(); });
+  await q.page.click('#new'); await q.page.waitForSelector('#tutorCompare[open]'); await q.page.click('#tutorCompareDone'); await q.page.waitForTimeout(200); await clearMood(q.page);
+  const [e] = await doseFor(q); assert.deepEqual([e.phase, e.items, e.demo, e.self, e.independent, e.stages], ['BC', 1, 1, 0, 0, ['demo']]);
+  assert.deepEqual(q.errors, []); await q.page.context().close();
+});
+test('小老師小方：分頁暫存格式損壞時從頭開始，示範還是可以往下做', { skip: skip || !distReady }, async () => {
+  const p = await tutorStudent('perimeter', 'demo'), { page } = p;
+  for (const bad of ['{"asked":[],"predicted":[],"guesses":[["x",null],3]}', '{"asked":5,"predicted":{},"guesses":"abc"}', '{"asked":[]}', 'null', '不是 JSON']) {
+    await page.evaluate(v => sessionStorage.setItem('tutor-progress-v40', v), bad); await page.reload();
+    if (await page.locator('#start').isVisible().catch(() => false)) await p.start();
+    await page.waitForSelector('#tutorBubble:not([hidden]) [data-tutor]'); await page.click('#tutorBubble [data-tutor]'); await page.waitForTimeout(300);
+    assert.equal(await page.locator('#tutorBubble [data-tutor]').count(), 0, bad); assert.deepEqual(p.errors, [], bad);
+  }
+  await page.context().close();
+});
