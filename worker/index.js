@@ -155,7 +155,7 @@ const LESSON_MAX=200000;
 async function teacherSave(request,env,who){const role=who.role;if(role==='none')return json({error:'signin_required'},401);if(role==='student')return json({error:'forbidden'},403);if(!env.DB)return json({error:'lesson_storage_unavailable'},503);const origin=request.headers.get('origin');if(origin&&origin!==new URL(request.url).origin)return json({error:'origin'},403);if(Number(request.headers.get('content-length')||0)>LESSON_MAX)return json({error:'too_large'},413);let body;try{body=await request.json();}catch{return json({error:'invalid_json'},400);}if(!body||!['draft','published'].includes(body.kind)||!validLesson(body.config,true))return json({error:'invalid_input'},400);const config=JSON.stringify(body.config);if(config.length>LESSON_MAX)return json({error:'too_large'},413);const kind=lessonKind(who.ws,body.kind);
 try{const existing=await lessonRow(env,kind),revision=(existing?.revision||0)+1;await env.DB.prepare('INSERT INTO lesson_documents (kind,config_json,revision,updated_at) VALUES (?,?,?,?) ON CONFLICT(kind) DO UPDATE SET config_json=excluded.config_json,revision=excluded.revision,updated_at=excluded.updated_at').bind(kind,config,revision,new Date().toISOString()).run();return json({ok:true,revision});}catch{return json({error:'lesson_storage_unavailable'},503);}}
 const publicAssets=new Set(['/portal.html','/portal.css','/portal.js','/shapes.css','/favicon.svg']);
-const studentAssets=new Set(['/content-area.js','/content-surface.js','/act-surface.js','/act-surface2.js','/act-prism.js','/content-line.js','/act-line.js','/act-line2.js','/content-factor.js','/act-factor.js','/act-factor2.js','/content-time.js','/act-time.js','/act-time2.js','/act-time3.js','/content-frac.js','/act-frac.js','/act-frac2.js','/act-frac3.js','/act-frac4.js','/act-life.js','/act-life2.js','/content-int.js','/act-int.js','/act-int2.js','/act-int3.js','/act-int4.js','/content-money.js','/act-money.js','/act-money2.js','/act-money3.js','/tutor.js','/tutor-lines.js','/tutor.css','/probe.html','/probe.js','/probe.css','/seven.html','/seven.js','/seven.css','/seven-geometry.js','/learning-flow.js','/lesson-content.js','/zhuyin.js','/speech.js','/hands-on.html','/hands-on.pdf','/step-demo.js','/step-demo.css','/seven-guide.html','/act-core.js','/act-unit12.js','/act-unit3.js','/act-unit45.js','/act.css','/buddy.js','/buddy.css','/research.js','/research.css','/observations.js']);
+const studentAssets=new Set(['/content-area.js','/content-surface.js','/act-surface.js','/act-surface2.js','/act-prism.js','/content-line.js','/act-line.js','/act-line2.js','/content-factor.js','/act-factor.js','/act-factor2.js','/content-time.js','/act-time.js','/act-time2.js','/act-time3.js','/content-frac.js','/act-frac.js','/act-frac2.js','/act-frac3.js','/act-frac4.js','/act-life.js','/act-life2.js','/content-int.js','/act-int.js','/act-int2.js','/act-int3.js','/act-int4.js','/content-money.js','/act-money.js','/act-money2.js','/act-money3.js','/tutor.js','/tutor-lines.js','/tutor-hints.js','/tutor.css','/probe.html','/probe.js','/probe.css','/seven.html','/seven.js','/seven.css','/seven-geometry.js','/learning-flow.js','/lesson-content.js','/zhuyin.js','/speech.js','/hands-on.html','/hands-on.pdf','/step-demo.js','/step-demo.css','/seven-guide.html','/act-core.js','/act-unit12.js','/act-unit3.js','/act-unit45.js','/act.css','/buddy.js','/buddy.css','/research.js','/research.css','/observations.js']);
 const teacherPages=new Set(['/teacher.html','/quick-start.html','/student-card.html','/teacher.js','/teacher.css','/qrcode.js','/observations.js','/scenario.html','/scenario.js','/study.css','/study-common.js']);
 export default {async fetch(request,env){const url=new URL(request.url);if(url.pathname==='/api/test-login')return request.method==='POST'?testLogin(request,env):json({error:'method'},405);
 if(url.pathname==='/api/test-logout'){if(request.method!=='POST')return json({error:'method'},405);const origin=request.headers.get('origin');if(origin&&origin!==url.origin)return json({error:'origin'},403);return jsonCookie({ok:true},200,sessionCookie('',0));}
@@ -268,7 +268,7 @@ const RECORDS_PER_DAY=20000;
 // 研究紀錄只收已知欄位（白名單）：學生自己打的文字、不認得的欄位都不存。teacher 寫的備註（note、evidence、fix）照收，姓名在前端已先遮蔽。
 const RECORD_KEYS=new Set(('rid sheet time version sessionId teacher student sessionNo classCode phase activity actId cycle step stepTitle event mode studyPhase correct hintLevel action detail '+
 'ladder aid aidUsed askTeacher prompt answerNum answerUnit numCorrect unitCorrect review auto lessonGoal judgeFirst demoFirst modeLadder autoRead leastPrompt paperLast mixReview calcAid '+
-'siteVersion shape shapeKey support response method flow difficulty tutorStage teacherId studentId '+
+'siteVersion shape shapeKey support response method flow difficulty tutorStage tutorTrack tutorHint teacherId studentId '+
 'aid answer attempt attentionReminds badges browser buddyAccepted buddyHelp buddyHelpText buddyOffers buddyReact buddyStuck buddyWrong by camFeel camFeelText cameraConsent carriedFrom cause changes checkGoal checked choice completed confidence corrected decision device different dimensions error errors evidence example fadeLevel fallback finding firstTry frame from fullExample fun funText goal goalKind goalMet group hasCamera helped hints idle index issue judgment kind learnerJudgment level levelText maxHintLevel message minutes model monitors mood moodText nextAction nextMethod nextStep note obs on online operation outcome page part presentation promptVersion provider reason result score screen seconds secs selfMet selfReportedCheck skipped source stage start steps streak stuckPressed studentMarked tag tagText teacherHelp text times to value watched where why wrong cue '+
 'studentMarked wroteWords answers favorite hardest again assist engage timing buddyUseful camAccurate assists fix buddy buddyWait buddyVoice attention attentionSec zhuyin textSize contrast video ai fading selfAsk rest simple simpleShow tour guide practice firstActionSecs deadClicks').split(' '));
 // 巢狀物件（例如 dimensions、answer）也只收已知欄位；字串一律截短
@@ -376,8 +376,12 @@ return json({students:[...map.values()].sort((a,b)=>a.student.localeCompare(b.st
 // ---------- 第 26 版第二階段：研究管理、應有方向、AI 統一出入口、跨節 AI 摘要、標準化紀錄情境 ----------
 // 研究人員＝主持人帳號（工作區 main）；參與教師＝教師代號登入（T01～T12）。
 const OBS_LABELS=__OBS_LABELS__;
+// 小老師小方的錯誤類型提示（public/tutor-hints.js）
+const TUTOR_HINTS=__TUTOR_HINTS__;
 const isResearcher=who=>who.role==='teacher';
 const notResearcher=who=>json({error:who.role==='none'?'signin_required':'forbidden'},who.role==='none'?401:403);
+// 小老師小方的雙軌：fixed 固定語句版、ai AI 提示版。存在同一張歷程表（kind＝track），每次設定都留時間與操作者
+const TUTOR_TRACKS=['fixed','ai'];
 const PHASES={teacher:['baseline','intervention','followup'],student:['A','B','BC','maintain']};
 // 判準依計畫書；正式實驗前依前導資料校準，所以都可以在研究管理頁改
 const DEFAULT_RULES={lowAcc:60,highAcc:80,indep:80,minItems:5,upN:3,downN:2,maintainN:3,summaryChars:300,stageUp:80,stageDown:50,stageN:2,handsOnN:5,teacherWait:10,tutorChars:25,showAdvice:1};
@@ -481,7 +485,11 @@ await env.DB.prepare('INSERT INTO study_config (key,value_json,updated_at) VALUE
 async function studyPhases(request,env,who){if(!isResearcher(who))return notResearcher(who);if(!env.DB)return json({error:'research_storage_unavailable'},503);
 if(request.method==='GET'){const {results}=await env.DB.prepare('SELECT kind, participant, phase, actor, at FROM participant_phases ORDER BY at, id').all();const current={};for(const r of results)current[r.kind+'|'+r.participant]=r.phase;
 return json({phases:PHASES,current:Object.entries(current).map(([k,phase])=>{const [kind,participant]=k.split('|');return {kind,participant,phase};}),history:results});}
-if(!sameOrigin(request))return json({error:'origin'},403);const b=await readJson(request,512);if(!b||!PHASES[b.kind]||!PHASES[b.kind].includes(b.phase)||typeof b.participant!=='string'||!(b.kind==='teacher'?TEACHER_CODE:STUDENT_CODE).test(b.participant))return json({error:'invalid_input'},400);
+if(!sameOrigin(request))return json({error:'origin'},403);const b=await readJson(request,512);
+// 小老師的軌道：進入 BC 以前決定，BC 期間不能改（還沒設定過的可以補設）
+if(b?.kind==='track'){if(!TUTOR_TRACKS.includes(b.phase)||typeof b.participant!=='string'||!STUDENT_CODE.test(b.participant))return json({error:'invalid_input'},400);
+const now=await currentPhase(env,'track',b.participant);if(now===b.phase)return json({ok:true});if(now&&await currentPhase(env,'student',b.participant)==='BC')return json({error:'track_locked'},409);}
+else if(!b||!PHASES[b.kind]||!PHASES[b.kind].includes(b.phase)||typeof b.participant!=='string'||!(b.kind==='teacher'?TEACHER_CODE:STUDENT_CODE).test(b.participant))return json({error:'invalid_input'},400);
 await env.DB.prepare('INSERT INTO participant_phases (kind,participant,phase,actor,at) VALUES (?,?,?,?,?)').bind(b.kind,b.participant,b.phase,who.ws,Date.now()).run();return json({ok:true});}
 // 真實學生每一節的指標、應有方向（研究計分用，教師端看不到），以及老師在那一節的實際決策
 async function studyDirection(request,env,who){if(!isResearcher(who))return notResearcher(who);if(!env.DB)return json({error:'research_storage_unavailable'},503);
@@ -760,7 +768,7 @@ const {results}=await env.DB.prepare('SELECT r.id AS run, r.workspace, r.student
 // ---------- 第 26 版第四階段：第三年學生端（研究階段、小老師小方的支持階段、小方語句） ----------
 // 學生頁開始本節時讀這位學生的研究階段：A／維持期只做探試；B 完整網站但關閉 AI；BC 再加上小老師小方
 async function studyPhaseOf(request,env,who){if(!researchRole(who))return noResearch(who);if(!env.DB)return json({error:'research_storage_unavailable'},503);const student=new URL(request.url).searchParams.get('student')||'';if(!STUDENT_CODE.test(student))return json({error:'invalid_input'},400);if(!ownsStudent(who,student))return notYours();
-const rules=await studyRules(env);return json({student,phase:await currentPhase(env,'student',student),teacherWait:rules.teacherWait,tutorChars:rules.tutorChars,showAdvice:rules.showAdvice});}
+const rules=await studyRules(env);return json({student,phase:await currentPhase(env,'student',student),tutorTrack:await currentPhase(env,'track',student),teacherWait:rules.teacherWait,tutorChars:rules.tutorChars,showAdvice:rules.showAdvice});}
 const TUTOR_STAGES=['demo','guided','faded'];
 // 每一節在「目前支持階段」的正確率：示範＝點選小方下一步的正確率；陪做、撤除＝沒用到第 3 層提示、最後一步第一次就答對的題數 ÷ 完成題數
 function tutorAccuracy(rows,act,stage){const ops=rows.filter(r=>r&&r.sheet==='操作紀錄'&&(!act||r.actId===act)&&r.mode!=='probe').filter(r=>rowDetail(r).tutorStage===stage);
@@ -787,16 +795,25 @@ await env.DB.batch(st);if(out.reason==='nextActivity')flags.nextActivity=true;if
 return json({student,act,stage:row.stage,...flags,history});}catch{return json({error:'research_storage_unavailable'},503);}}
 
 // 小方的語句：程式決定要說什麼（事件、步驟），AI 只換說法；不能有數字、不超過字數、只說一個動作；不合格就用固定語句
-const TUTOR_PROMPT_VERSION='tutor-v29',TUTOR_EVENTS=new Set(['right','wrong','idle','predict','compare']);
+const TUTOR_PROMPT_VERSION='tutor-v30',TUTOR_EVENTS=new Set(['right','wrong','idle','predict','compare']);
 const TUTOR_FIXED={right:'對了，你做得很仔細。',wrong:'再看一次圖，慢慢想。',idle:'停一下了。想想看：我在找什麼？',predict:'想一想，下一步要做什麼。',compare:'看看我們兩個哪裡一樣。'};
 async function tutorQuota(env,ws){if(!env.DB)return false;try{const day=new Date().toISOString().slice(0,10),row=await env.DB.prepare('INSERT INTO ai_usage (day,scope,calls) VALUES (?,?,1) ON CONFLICT(day,scope) DO UPDATE SET calls=calls+1 WHERE calls<600 RETURNING calls').bind(day,'tutor:'+ws).first();return !!row;}catch{return false;}}
+// 答錯時 AI 說的話另外檢查：不能否定或誇獎學生、不能說出正確選項或關鍵詞、二選一的題目不能只說一邊、要說到這種錯誤該看的地方
+const TUTOR_TONE=/你不會|不會算|不認真|不專心|笨|很差|太差|糟|不對|錯了|又錯|答錯|對了|答對|很棒|真棒|很好|太好了|厲害/;
+const plainText=t=>String(t).replace(/[^\u4e00-\u9fffA-Za-z0-9×÷＋+－-]/g,'');
+function hintLineCheck(t,row,avoid=[]){if(TUTOR_TONE.test(t))return 'tone';const p=plainText(t);if(avoid.some(a=>{const x=plainText(a);return x.length>1&&p.includes(x);})||row.leak&&new RegExp(row.leak.replaceAll('+','\\+')).test(t))return 'answer';
+if(row.pair){const [a,b]=TUTOR_HINTS.PAIRS[row.pair].map(x=>new RegExp(x).test(t));if(a!==b)return 'answer';}return new RegExp(row.words).test(t)?'':'off_target';}
+const hintPrompt=(row,again,limit)=>`你是國小面積課的小老師「小方」，陪一位可能有學習困難的國小學生解題。網站程式已經判斷學生這一步答錯了，也判斷出錯誤的類型。你的工作是照「提示重點」說一句話。${again?'學生在同一步又錯了一樣的地方，請他做一個動作（例如用手指指、點、比、唸、畫），做了就會自己發現。':'這是第一次錯，請他去看某個地方，或問他一個小問題，讓他自己發現。'}
+規則：只說一句話，國小中年級口語，不超過${limit}個字，只說一件事。不可以有任何數字（也不要寫二、兩、三）。不可以說出答案、正確的選項或要用的算法，也不可以說他對或錯、誇獎或批評他。題目是在兩個東西裡選一個時，兩個都要說到，或兩個都不說。不用這些詞：${banned}。要說到提示重點裡的地方，用得上的詞：${row.words.replaceAll('|','、')}。
+只輸出 JSON 物件 {"message":"語句"}。`;
 async function tutorLine(request,env,who){if(!researchRole(who))return noResearch(who);if(!sameOrigin(request))return json({error:'origin'},403);
-const b=await readJson(request,1024);if(!b||!TUTOR_EVENTS.has(b.event)||!ACT_IDS.includes(b.act)||!TUTOR_STAGES.includes(b.stage)||b.stepTitle!==undefined&&!(typeof b.stepTitle==='string'&&/^[一-鿿0-9A-Za-z ，、（）？]{1,16}$/.test(b.stepTitle))||b.obs!==undefined&&!Object.hasOwn(OBS_LABELS,b.obs))return json({error:'invalid_input'},400);
-const rules=await studyRules(env),limit=rules.tutorChars,fixed=TUTOR_FIXED[b.event],input={event:b.event,stage:b.stage,act:b.act,stepTitle:b.stepTitle||'',obs:b.obs?OBS_LABELS[b.obs]:''};
-const system=`你是國小面積課的小老師「小方」，對象是可能有學習困難的國小學生。程式已經決定這次要說的是：${{right:'肯定學生剛剛這一步做對了',wrong:'學生這一步答錯了，提醒他再看一次，不說答案',idle:'學生停了一陣子，提醒他想一想現在在找什麼',predict:'請學生想一想你下一步要做什麼',compare:'請學生對照你和他的作品'}[b.event]}。只輸出一句話，國小中年級口語，不超過${limit}個字，只說一個動作，不可以有任何數字，不說答案，不用這些詞：${banned}。只輸出 JSON 物件 {"message":"語句"}。`;
-const user=`活動：${actTitles[b.act]||b.act}。步驟：${input.stepTitle||'（無）'}。${input.obs?'看到的情形：'+input.obs+'。':''}`;
+const b=await readJson(request,1024);if(!b||!TUTOR_EVENTS.has(b.event)||!ACT_IDS.includes(b.act)||!TUTOR_STAGES.includes(b.stage)||b.stepTitle!==undefined&&!(typeof b.stepTitle==='string'&&/^[一-鿿0-9A-Za-z ，、（）？]{1,16}$/.test(b.stepTitle))||b.obs!==undefined&&!Object.hasOwn(OBS_LABELS,b.obs)||b.hint!==undefined&&(b.event!=='wrong'||typeof b.hint!=='string'||!Object.hasOwn(TUTOR_HINTS.ROWS,b.hint))||b.again!==undefined&&typeof b.again!=='boolean'||b.avoid!==undefined&&!(Array.isArray(b.avoid)&&b.avoid.length<=4&&b.avoid.every(x=>typeof x==='string'&&x.length<=40)))return json({error:'invalid_input'},400);
+const row=b.hint?TUTOR_HINTS.ROWS[b.hint]:null;
+const rules=await studyRules(env),limit=rules.tutorChars,fixed=row?row[b.again?'again':'first']:TUTOR_FIXED[b.event],input={event:b.event,stage:b.stage,act:b.act,stepTitle:b.stepTitle||'',obs:b.obs?OBS_LABELS[b.obs]:'',...(row?{hint:b.hint,again:!!b.again,focus:row.focus,avoid:b.avoid||[]}:{})};
+const system=row?hintPrompt(row,!!b.again,limit):`你是國小面積課的小老師「小方」，對象是可能有學習困難的國小學生。程式已經決定這次要說的是：${{right:'肯定學生剛剛這一步做對了',wrong:'學生這一步答錯了，提醒他再看一次，不說答案',idle:'學生停了一陣子，提醒他想一想現在在找什麼',predict:'請學生想一想你下一步要做什麼',compare:'請學生對照你和他的作品'}[b.event]}。只輸出一句話，國小中年級口語，不超過${limit}個字，只說一個動作，不可以有任何數字，不說答案，不用這些詞：${banned}。只輸出 JSON 物件 {"message":"語句"}。`;
+const user=`活動：${actTitles[b.act]||b.act}。步驟：${input.stepTitle||'（無）'}。${row?`錯誤類型：${row.name}。提示重點：${row.focus}。`:input.obs?'看到的情形：'+input.obs+'。':''}`;
 if(!await tutorQuota(env,who.ws)){await logAi(env,{task:'tutor',workspace:who.ws,promptVersion:TUTOR_PROMPT_VERSION,input,text:fixed,source:'fallback',error:'ai_limit'});return json({text:fixed,source:'fallback',promptVersion:TUTOR_PROMPT_VERSION});}
-const out=await aiGateway(env,{task:'tutor',quota:false,ws:who.ws,subject:b.event,input,promptVersion:TUTOR_PROMPT_VERSION,system,user,maxTokens:120,check:t=>!t||t.length>limit?'too_long':HAS_NUM(t)?'number':new RegExp(banned.replaceAll('、','|')).test(t)?'banned_word':'',fallback:fixed});
+const out=await aiGateway(env,{task:'tutor',quota:false,ws:who.ws,subject:b.event,input,promptVersion:TUTOR_PROMPT_VERSION,system,user,maxTokens:120,check:t=>(!t||t.length>limit?'too_long':HAS_NUM(t)?'number':new RegExp(banned.replaceAll('、','|')).test(t)?'banned_word':'')||(row?hintLineCheck(t,row,b.avoid):''),fallback:fixed});
 return json({text:out.text,source:out.source,model:out.model,promptVersion:out.promptVersion});}
 async function tutorExport(env){const {results}=await env.DB.prepare('SELECT workspace, student, act, from_stage AS fromStage, to_stage AS toStage, session_no AS sessionNo, reason, detail_json AS detail, at FROM tutor_stage_changes ORDER BY at, id LIMIT 20000').all();return results;}
 

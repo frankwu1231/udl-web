@@ -6,20 +6,23 @@
 // - 撤除（faded）：只在學生停頓或答錯時出現。
 // 每題做完：小方拿出自己的正確作品，請學生對照，指出哪幾步和自己第一次做的不一樣。
 // 示範的步驟、正確作品、對錯都由網站程式決定；AI 只換說法（不能有數字），失敗就用固定語句。
+// 雙軌（主持人 2026-12-23）：每位學生固定用一軌，由研究管理頁設定。固定語句版不呼叫 AI；AI 提示版由 AI 說。
+// 兩軌的時機、次數、位置一樣，答錯時都依錯誤類型說話（tutor-hints.js），只差這句話是誰寫的。
 // 小方取代第一年小幫手的停頓提醒；支持順序：小老師小方 → 網站三層提示 → 教師提示。
 (() => {
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const STAGE_NAME = { demo: '示範', guided: '陪做', faded: '撤除' };
   const FIXED = { right: '對了，你做得很仔細。', wrong: '再看一次圖，慢慢想。', idle: '停一下了。想想看：我在找什麼？', predict: '想一想，下一步要做什麼。', compare: '看看我們兩個哪裡一樣。' };
   const guesses = new Map();   // 示範階段：這一題每一步學生猜小方要做什麼（題末對照用）
+  const misses = new Map();   // 同一題、同一步、同一種錯誤答錯了幾次：第 1 次說「去看某處」，再錯說「做一個動作」
   let api = null, root = null, lastStep = null, asked = new Set(), predicted = new Set(), idle = 0, idleSaid = false, cycleKey = '';
   let pending = null;   // 還沒回答的選擇題 {key, text, buttons, pick}：其他的話不能把選項蓋掉，不然學生會卡住
   let voice = null, waiting = 0;   // 小方正在念的那一句；排隊等題目念完的計時
 
   // 答過、猜過的存在這個分頁：重新整理後接著做，不重問，示範的題末對照也不缺列
   const KEEP = 'tutor-progress-v40';
-  try { const d = JSON.parse(sessionStorage.getItem(KEEP)); if ([d?.asked, d?.predicted, d?.guesses].every(Array.isArray)) { asked = new Set(d.asked); predicted = new Set(d.predicted); d.guesses.forEach(g => { if (Array.isArray(g) && Array.isArray(g[1])) guesses.set(g[0], g[1]); }); } } catch { /* 沒有就從頭 */ }
-  const keep = () => { try { sessionStorage.setItem(KEEP, JSON.stringify({ asked: [...asked], predicted: [...predicted], guesses: [...guesses] })); } catch { /* 空間不足時只留本頁 */ } };
+  try { const d = JSON.parse(sessionStorage.getItem(KEEP)); if ([d?.asked, d?.predicted, d?.guesses].every(Array.isArray)) { asked = new Set(d.asked); predicted = new Set(d.predicted); d.guesses.forEach(g => { if (Array.isArray(g) && Array.isArray(g[1])) guesses.set(g[0], g[1]); }); (Array.isArray(d.misses) ? d.misses : []).forEach(g => { if (Array.isArray(g) && g[1] > 0) misses.set(g[0], g[1]); }); } } catch { /* 沒有就從頭 */ }
+  const keep = () => { try { sessionStorage.setItem(KEEP, JSON.stringify({ asked: [...asked], predicted: [...predicted], guesses: [...guesses], misses: [...misses] })); } catch { /* 空間不足時只留本頁 */ } };
   const research = () => window.areaResearch;
   const stage = () => { const r = research(); if (!r || !api || !r.active?.() || r.phase?.() !== 'BC') return ''; return r.tutorStage?.(api.act()) || ''; };
   // 示範階段裡，這一節的第 1 題由小方示範（mode 是 demo），第 2 題起學生自己做、小方陪著（紀錄的 tutorStage 仍是 demo，mode 是 self）
@@ -52,7 +55,7 @@
     const measure = () => { const h = p.offsetHeight; if (h && root) root.style.setProperty('--tutor-line', h + 'px'); };
     measure(); setTimeout(() => { measure(); p.remove(); }, 60);   // 注音在下一輪才加上，再量一次
   }
-  function unmount() { hush(); pending = null; clearTimeout(say.timer); root?.remove(); root = null; }
+  function unmount() { hush(); echo(''); pending = null; clearTimeout(say.timer); root?.remove(); root = null; }
   const playing = () => window.speechSynthesis?.speaking || !!document.querySelector('[data-auto-playing]');
   function hush() { clearTimeout(waiting); if (voice) { voice = null; try { speechSynthesis.cancel(); } catch { /* 略過 */ } } }
   // 題目或示範正在念時先等它念完；等超過 wait 就只顯示文字不出聲（例如誇獎的話，晚了就不對題）
@@ -77,26 +80,40 @@
     box.innerHTML = `<p${ask ? '' : ' class="tutor-line"'}>${esc(ask ? ask.text : text)}</p>${ask ? `<div class="tutor-actions">${ask.buttons.map(([t], i) => `<button type="button" data-tutor="${i}">${esc(t)}</button>`).join('')}</div><p class="tutor-note">${esc(extra)}</p>` : ''}`;
     box.hidden = false; root.querySelector('#tutorFace').setAttribute('aria-expanded', 'true'); clearTimeout(say.timer);
     box.querySelectorAll('[data-tutor]').forEach(b => b.onclick = () => { const v = ask.buttons[Number(b.dataset.tutor)][1]; pending = null; box.style.minHeight = box.offsetHeight + 'px'; box.hidden = true; ask.pick && ask.pick(v); });   // 選完留住高度，下面的按鈕不會突然往上跑
+    echo(ask ? extra : ttl ? text : '', ttl || 6000);
     if (!ask && ttl) say.timer = setTimeout(() => { box.hidden = true; }, ttl);
     talk(extra ? extra + ask.text : text, extra ? undefined : wait);
   }
-  const drop = () => { pending = null; const box = root?.querySelector('#tutorBubble'); if (box) { box.hidden = true; box.style.minHeight = ''; } };
+  // 學生往下捲著作答時，題目上方的對話框會捲到畫面外：同一句話在畫面下方也顯示一次（不擋點按、不移動版面）
+  function echo(text, ttl) {
+    clearTimeout(echo.wait); clearTimeout(echo.timer); document.getElementById('tutorEcho')?.remove(); if (!text) return;
+    const from = here();
+    echo.wait = setTimeout(() => {
+      const box = root?.querySelector('#tutorBubble'); if (!box || box.hidden || here() !== from) return;
+      const r = box.getBoundingClientRect(), bar = document.querySelector('.research-bar')?.getBoundingClientRect(), top = bar && getComputedStyle(document.querySelector('.research-bar')).position === 'sticky' ? Math.max(0, bar.bottom) : 0;
+      if (r.top >= top - 1 && r.bottom <= innerHeight) return;   // 看得到就不用
+      const p = document.createElement('p'); p.id = 'tutorEcho'; p.className = 'tutor-echo'; p.setAttribute('aria-hidden', 'true'); p.innerHTML = `<span class="tutor-echo-face">🧑‍🏫</span><span>${esc(text)}</span>`;
+      root.append(p); echo.timer = setTimeout(() => p.remove(), ttl);
+    }, 400);   // 按「檢查」後畫面會捲到回饋的地方，捲完再看
+  }
+  const drop = () => { echo(''); pending = null; const box = root?.querySelector('#tutorBubble'); if (box) { box.hidden = true; box.style.minHeight = ''; } };
   // 等 AI 回話的時候，學生可能已經換步、換題或換人：不是同一個地方就不說，也不記
   let turn = 0, latest = 0;   // latest：同一步先答錯再答對時，只說最後那一次的回應
   const here = () => [turn, api.act(), api.cycle(), api.phase(), api.steps().join()].join('|');
-  // AI 換說法（3 秒內沒回來就用固定語句）；每一句都記下來
+  const track = () => (research()?.tutorTrack?.() === 'ai' ? 'ai' : 'fixed');   // 沒有設定時用固定語句版
+  // 固定語句版直接說；AI 提示版請 AI 說（3 秒內沒回來就用同一格的固定語句）。每一句都記下來
   async function line(event, s, extra = {}) {
     const from = here(), no = ++latest, valid = extra.valid || (() => on() && here() === from && no === latest);
-    const st = trying() ? 'guided' : stage(), body = { event, stage: st, act: api.act(), ...(s !== undefined && api.title(s) ? { stepTitle: cleanTitle(api.title(s)) || undefined } : {}), ...(extra.obs ? { obs: extra.obs } : {}) };
-    let text = FIXED[event], source = 'fixed', promptVersion = '';
-    try {
+    const st = trying() ? 'guided' : stage(), body = { event, stage: st, act: api.act(), ...(s !== undefined && api.title(s) ? { stepTitle: cleanTitle(api.title(s)) || undefined } : {}), ...(extra.obs ? { obs: extra.obs } : {}), ...(extra.hint ? { hint: extra.hint, again: extra.again > 1, avoid: extra.avoid } : {}) };
+    let text = extra.text || FIXED[event], source = 'fixed', promptVersion = '';
+    if (track() === 'ai') try {
       const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 3000);
       const res = await fetch('/api/tutor/line', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: ctl.signal, cache: 'no-store' });
       clearTimeout(t); const out = await res.json();
       if (res.ok && out.text) { text = out.text; source = out.source; promptVersion = out.promptVersion || ''; }
     } catch { /* 用固定語句 */ }
     if (!valid()) return '';
-    api.log('小方語句', { activity: s === undefined ? null : s + 1, kind: event, text, source, promptVersion });
+    api.log('小方語句', { activity: s === undefined ? null : s + 1, kind: event, text, source, promptVersion, tutorTrack: track(), ...(extra.hint ? { tutorHint: extra.hint, attempt: extra.again, obs: extra.obs || 'other' } : {}) });
     return text;
   }
   // 步驟名稱只送中文字、英數（伺服器也會再檢查）
@@ -219,10 +236,10 @@
     attach(a) { api = a; },
     stage: () => (on() ? stage() : ''),
     newQuestion() {
-      if (api) { const k = api.act() + '|' + api.cycle(); for (const l of [asked, predicted]) for (const x of [...l]) if (x.startsWith(k + '|')) l.delete(x); guesses.delete(k); if (stage()) keep(); }   // 這一題從頭開始，重新問
+      if (api) { const k = api.act() + '|' + api.cycle(); for (const l of [asked, predicted]) for (const x of [...l]) if (x.startsWith(k + '|')) l.delete(x); guesses.delete(k); for (const x of [...misses.keys()]) if (x.startsWith(k + '|')) misses.delete(x); if (stage()) keep(); }   // 這一題從頭開始，重新問
       idle = 0; idleSaid = false; lastStep = null; drop(); },
     // 換學生：上一位答過、猜過的都清掉，新的學生從頭問起
-    newStudent() { turn++; asked = new Set(); predicted = new Set(); guesses.clear(); try { sessionStorage.removeItem(KEEP); } catch { /* 略過 */ } lastStep = null; idle = 0; idleSaid = false; hush(); drop(); },
+    newStudent() { turn++; asked = new Set(); predicted = new Set(); guesses.clear(); misses.clear(); try { sessionStorage.removeItem(KEEP); } catch { /* 略過 */ } lastStep = null; idle = 0; idleSaid = false; hush(); drop(); },
     update() {
       if (!api || !on()) { unmount(); return; }
       mount(); place(); reserve(); root.querySelector('#tutorStage').textContent = '小老師小方・' + (trying() ? '換你試' : STAGE_NAME[stage()]);
@@ -232,7 +249,11 @@
       else if (stage() === 'guided' || trying()) { const s = open(); if (s !== lastStep) { lastStep = s; if (pending) drop(); guidedAsk(); } }
     },
     right(s) { if (!on() || stage() === 'faded' || showing()) return; line('right', s).then(t => t && say(t, { ttl: 3500, wait: 2500 })); },
-    wrong(s, obs) { if (!on() || showing()) return; line('wrong', s, { obs }).then(t => t && say(t, { ttl: 5000, wait: 2500 })); },
+    // r：程式的檢核結果（code、obs）。avoid：這一步正確選項的文字，AI 的話不能說出來
+    wrong(s, r = {}) { if (!on() || showing()) return;
+      const H = window.areaTutorHints, hint = H.find(api.act(), s, r.obs, { code: r.code, hint: r.hint, kind: api.kind?.() }), k = [api.act(), api.cycle(), s, hint].join('|'), again = (misses.get(k) || 0) + 1;
+      misses.set(k, again); keep();
+      line('wrong', s, { obs: r.obs, hint, again, avoid: api.rightTexts?.(s) || [], text: H.text(hint, again > 1) }).then(t => t && say(t, { ttl: 5000, wait: 2500 })); },
     // after：題末對照做完（或這一題沒有可對照的）之後要做的事，例如回學習地圖
     done(snapshot, after = () => {}) { if (!on()) return after(); const c = snapshot.cycle ?? api.cycle(), demo = showing(); if (demo) research()?.demoDone?.(api.act());   // 先記下這一題是不是示範：馬上就會換到下一題
       setTimeout(() => (demo ? compareDemo(c, after) : compare(snapshot, after)), 300); }

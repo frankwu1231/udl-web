@@ -1151,6 +1151,17 @@
     return answers.unit === 'cm2' ? null : { code: 'unit', obs: 'unitLength', msg: fb.unit[answers.unit] };
   }
 
+  // 小老師 AI 提示版的檢查用：這一步正確選項的文字（在一份複製的作答上算，不會動到學生的作答）
+  function rightTexts(s) {
+    const a = { ...answers }, buttons = [...document.querySelectorAll(`.activity[data-stage="${s}"] [data-choice]`)];
+    try {
+      if (P()) P().steps[s].solve({ ...ctx(), answers: a, state: structuredClone(pState || {}), invalidate() {}, refreshFigure() {}, rerender() {}, log() {} });
+      else Object.assign(a, C.answerKey(type), { pieces: '2' });
+      if (s === 0 && firstJudge()) firstJudge().solve(a);
+    } catch { return []; }
+    return buttons.filter(b => a[b.dataset.choice] === b.dataset.value).map(clean).filter(t => t.length > 1).slice(0, 4).map(t => t.slice(0, 40));
+  }
+
   // 題末對照用：只要看得懂的文字。鋪方格、剪開再拼這類動手做的步驟沒有文字答案，回傳空白
   const readable = t => String(t).split('、').filter(x => x && !/^[a-z][A-Za-z0-9]*$/.test(x)).join('、');
   const shownAnswer = s => readable(answerText(s));
@@ -1215,7 +1226,7 @@
       else if (r.partial || (s === 3 && lineOk && r.code === 'second' && partial)) showStatus($('feedback' + s), '找到了！', true);
       else showStatus($('feedback' + s), r.msg);
     }
-    for (const s of list) if (msgs[s] && !msgs[s].partial && !msgs[s].soft && !msgs[s].blank && !blankStep(s, msgs[s])) { window.areaBuddy?.wrong(s, tried[s]); window.areaTutor?.wrong(s, msgs[s].obs); }
+    for (const s of list) if (msgs[s] && !msgs[s].partial && !msgs[s].soft && !msgs[s].blank && !blankStep(s, msgs[s])) { window.areaBuddy?.wrong(s, tried[s]); window.areaTutor?.wrong(s, msgs[s]); }
     // 第 25 版：選擇題答錯後，圖亮框，並用這一步的提示說要看哪裡，請學生先看圖再選（不鎖按鈕）
     if (mode() !== 'demo') for (const s of list) {
       if (!msgs[s] || msgs[s].partial || msgs[s].soft || msgs[s].blank || blankStep(s, msgs[s])) continue;
@@ -1933,7 +1944,7 @@
   // ---------- 第 22 版：學習小幫手（buddy.js）只透過這些函式讀狀態、做動作 ----------
   function attachBuddy() {
     // 第 26 版第四階段：小老師小方
-    window.areaTutor?.attach({ mode, phase: () => type ? phase : 'map', steps: () => current().filter(s => !isWorked(s)), passed: s => checked.has(s), title: s => titles()[s] || '', titles: () => titles().slice(0, P() ? P().steps.length : 7), tutorAsk: s => (P() && P().steps[s]?.tutorAsk ? P().steps[s].tutorAsk(ctx()) : null), act: () => type || '', cycle: () => cycle, log, voice: pickVoice });
+    window.areaTutor?.attach({ mode, phase: () => type ? phase : 'map', steps: () => current().filter(s => !isWorked(s)), passed: s => checked.has(s), title: s => titles()[s] || '', titles: () => titles().slice(0, P() ? P().steps.length : 7), tutorAsk: s => (P() && P().steps[s]?.tutorAsk ? P().steps[s].tutorAsk(ctx()) : null), kind: () => pProblem?.kind || '', rightTexts, act: () => type || '', cycle: () => cycle, log, voice: pickVoice });
     window.areaBuddy?.attach({
       settings: () => separate() ? { ...settings, buddy: false, attention: false } : window.areaResearch && !window.areaResearch.cameraAllowed() ? { ...settings, attention: false } : settings, mode, step,
       phase: () => type ? phase : 'map',

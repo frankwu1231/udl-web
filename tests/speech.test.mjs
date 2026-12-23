@@ -38,7 +38,7 @@ test('語音優先台灣國語的自然語音', () => {
 });
 
 test('所有朗讀都經過共用的讀音修正', () => {
-  for (const f of ['seven.js', 'research.js', 'probe.js', 'buddy.js', 'tutor.js', 'tutor-lines.js', 'step-demo.js'])
+  for (const f of ['seven.js', 'research.js', 'probe.js', 'buddy.js', 'tutor.js', 'tutor-lines.js', 'tutor-hints.js', 'step-demo.js'])
     for (const line of read(f).split('\n').filter(l => l.includes('new SpeechSynthesisUtterance(')))
       assert.match(line, /speech|sayFix/, f + ' 有朗讀沒有經過讀音修正');
   for (const p of ['seven.html', 'probe.html']) assert.match(read(p), /zhuyin\.js[^>]*><\/script><script src="speech\.js/, p + ' 要載入 speech.js');
