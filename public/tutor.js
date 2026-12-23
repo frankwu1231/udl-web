@@ -1,6 +1,7 @@
 'use strict';
 // 第 26 版第四階段：小老師小方（第三年 BC 階段）。依認知學徒制分三個支持階段：
-// - 示範（demo）：用老師示範模式解題；每一步「看小方做」之前，先請學生點選小方下一步要做什麼。
+// - 示範（demo）：每節每個活動的第 1 題由小方示範，每一步「看小方做」之前先請學生點選小方下一步要做什麼；
+//   第 2 題起換學生自己做，小方用陪做的方式陪著。升階段只看示範題點選的正確率（連續兩節，規則不變）。
 // - 陪做（guided）：學生自己解題；每到新的一步，先點選「我正在做哪一步」，答對答錯時小方說一句話。
 // - 撤除（faded）：只在學生停頓或答錯時出現。
 // 每題做完：小方拿出自己的正確作品，請學生對照，指出哪幾步和自己第一次做的不一樣。
@@ -21,6 +22,8 @@
   const keep = () => { try { sessionStorage.setItem(KEEP, JSON.stringify({ asked: [...asked], predicted: [...predicted], guesses: [...guesses] })); } catch { /* 空間不足時只留本頁 */ } };
   const research = () => window.areaResearch;
   const stage = () => { const r = research(); if (!r || !api || !r.active?.() || r.phase?.() !== 'BC') return ''; return r.tutorStage?.(api.act()) || ''; };
+  // 示範階段裡，這一節的第 1 題由小方示範（mode 是 demo），第 2 題起學生自己做、小方陪著（紀錄的 tutorStage 仍是 demo，mode 是 self）
+  const showing = () => stage() === 'demo' && api.mode() === 'demo', trying = () => stage() === 'demo' && !showing();
   const on = () => !!stage() && api.mode() !== 'probe' && !['paper', 'summary'].includes(api.phase());
 
   // ---------- 畫面 ----------
@@ -84,7 +87,7 @@
   // AI 換說法（3 秒內沒回來就用固定語句）；每一句都記下來
   async function line(event, s, extra = {}) {
     const from = here(), no = ++latest, valid = extra.valid || (() => on() && here() === from && no === latest);
-    const st = stage(), body = { event, stage: st, act: api.act(), ...(s !== undefined && api.title(s) ? { stepTitle: cleanTitle(api.title(s)) || undefined } : {}), ...(extra.obs ? { obs: extra.obs } : {}) };
+    const st = trying() ? 'guided' : stage(), body = { event, stage: st, act: api.act(), ...(s !== undefined && api.title(s) ? { stepTitle: cleanTitle(api.title(s)) || undefined } : {}), ...(extra.obs ? { obs: extra.obs } : {}) };
     let text = FIXED[event], source = 'fixed', promptVersion = '';
     try {
       const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 3000);
@@ -157,7 +160,7 @@
     d.querySelector('#tutorCompareDone').onclick = () => {
       api.log('題末對照', { activity: 7, cycle, kind: 'demo', steps: rows.length, correct: right === rows.length, score: right });
       guesses.delete(api.act() + '|' + cycle); keep(); d.close(); after();
-      say(right === rows.length ? '你每一步都猜對了！' : '猜錯沒關係，下一題再猜一次。', { ttl: 6000 });
+      say(right === rows.length ? '你每一步都猜對了！下一題換你試試看。' : '看完了。下一題換你試試看。', { ttl: 6000 });
     };
     d.showModal();
   }
@@ -210,15 +213,16 @@
     newStudent() { turn++; asked = new Set(); predicted = new Set(); guesses.clear(); try { sessionStorage.removeItem(KEEP); } catch { /* 略過 */ } lastStep = null; idle = 0; idleSaid = false; hush(); drop(); },
     update() {
       if (!api || !on()) { unmount(); return; }
-      mount(); place(); reserve(); root.querySelector('#tutorStage').textContent = '小老師小方・' + STAGE_NAME[stage()];
+      mount(); place(); reserve(); root.querySelector('#tutorStage').textContent = '小老師小方・' + (trying() ? '換你試' : STAGE_NAME[stage()]);
       cycleKey = api.act() + '|' + api.cycle() + '|';
       if (api.phase() !== 'solve') { if (pending) drop(); return; }
-      if (stage() === 'demo') demoPredict();
-      else if (stage() === 'guided') { const s = open(); if (s !== lastStep) { lastStep = s; if (pending) drop(); guidedAsk(); } }
+      if (showing()) demoPredict();
+      else if (stage() === 'guided' || trying()) { const s = open(); if (s !== lastStep) { lastStep = s; if (pending) drop(); guidedAsk(); } }
     },
-    right(s) { if (!on() || stage() === 'faded' || stage() === 'demo') return; line('right', s).then(t => t && say(t, { ttl: 3500, wait: 2500 })); },
-    wrong(s, obs) { if (!on() || stage() === 'demo') return; line('wrong', s, { obs }).then(t => t && say(t, { ttl: 5000, wait: 2500 })); },
+    right(s) { if (!on() || stage() === 'faded' || showing()) return; line('right', s).then(t => t && say(t, { ttl: 3500, wait: 2500 })); },
+    wrong(s, obs) { if (!on() || showing()) return; line('wrong', s, { obs }).then(t => t && say(t, { ttl: 5000, wait: 2500 })); },
     // after：題末對照做完（或這一題沒有可對照的）之後要做的事，例如回學習地圖
-    done(snapshot, after = () => {}) { if (!on()) return after(); const c = snapshot.cycle ?? api.cycle(); setTimeout(() => (stage() === 'demo' ? compareDemo(c, after) : compare(snapshot, after)), 300); }
+    done(snapshot, after = () => {}) { if (!on()) return after(); const c = snapshot.cycle ?? api.cycle(), demo = showing(); if (demo) research()?.demoDone?.(api.act());   // 先記下這一題是不是示範：馬上就會換到下一題
+      setTimeout(() => (demo ? compareDemo(c, after) : compare(snapshot, after)), 300); }
   };
 })();

@@ -1347,7 +1347,7 @@
     return { hints, retried, steps: steps.size, firstTry: steps.size - retried, met, goal: g, watched, shown: shown.size };
   }
   function resultLine(r) {
-    if (r.watched) return workedSet ? '我的結果：這題是例題，你看完了。' : '我的結果：這題老師做給你看，你看完了。';
+    if (r.watched) return workedSet ? '我的結果：這題是例題，你看完了。' : `我的結果：這題${window.areaTutor?.stage?.() ? '小方' : '老師'}做給你看，你看完了。`;
     return settings.goalKind === 'firstTry' ? `我的結果：${r.steps} 步裡，${r.firstTry} 步一次就答對。` : `我的結果：用了 ${r.hints} 個提示。`;
   }
   function earned(r) {
@@ -1405,7 +1405,7 @@
       ${r.goal === 'any' ? `<p data-read data-say>${resultLine(r)} 你做完了！</p>` : `${choice('selfMet', '你覺得，有沒有達到目標？', C.selfMet, true)}
       ${judged ? `<p class="result-line ${r.met ? 'met' : 'not-met'}" data-read data-say>${resultLine(r)} ${r.met ? '✅ 達到目標了！' : '❌ 這次還沒達到。'}${accurate ? '你自己判斷得很準！' : '我們一起看一下結果。'}</p>` : ''}
       ${judged && !r.met ? `${choice('cause', '想一想，可能是什麼原因？', C.causes)}${answers.cause ? `<p class="notice" data-read data-say>${C.causeTip[answers.cause]}</p>` : ''}` : ''}`}</div>`;
-    const positive = r.watched ? (workedSet ? '你看完了一整題例題！' : '你看完老師的示範了！') : stages.length || helpedStages.length ? (stages.length ? `你在「${stages.join('」「')}」多練習了幾次，現在會了！` : '') + (helpedStages.length ? `「${helpedStages.join('」「')}」看過老師怎麼做了，下次自己試試看。` : '') : r.shown ? '你自己做的步驟，每一步都一次就答對！' : '這題每一步都一次就答對！';
+    const positive = r.watched ? (workedSet ? '你看完了一整題例題！' : `你看完${window.areaTutor?.stage?.() ? '小方' : '老師'}的示範了！`) : stages.length || helpedStages.length ? (stages.length ? `你在「${stages.join('」「')}」多練習了幾次，現在會了！` : '') + (helpedStages.length ? `「${helpedStages.join('」「')}」看過老師怎麼做了，下次自己試試看。` : '') : r.shown ? '你自己做的步驟，每一步都一次就答對！' : '這題每一步都一次就答對！';
     const hintWords = r.hints ? (r.goal === 'g0' ? `你用了 ${r.hints} 個提示。` : `你用了 ${r.hints} 個提示幫自己，很會找幫忙！`) : '你沒有用提示。';
     shell(unitDone ? '完成了！' : '最後一步：寫單位', `${inReflect && !unitDone ? task(6) : (P() ? `<div class="done-banner"><p data-read data-say>${esc(P().done(ctx()))}</p><p class="chant" data-read data-say>${esc(P().chant)}</p><p data-read data-say>${esc(P().transfer)}</p></div>`
         : `<div class="done-banner"><p data-read data-say>面積是 ${esc(answers.total)} 平方公分。</p><p class="chant" data-read data-say>${C.chant[type]}</p><p data-read data-say>${C.transfer[type]}</p></div>`)}
