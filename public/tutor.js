@@ -112,19 +112,31 @@
   const action = s => info()?.steps[s]?.[0] || api.title(s);
   const question = (who, s, next) => (s === 0 ? `${info()?.goal || ''}${who}要先做什麼？` : `${who}${info()?.steps[s - 1]?.[1] || `做完「${api.title(s - 1)}」了`}。${next}`) + '按一個答案。';
 
+  // 學生猜以前，先藏起會說出答案的地方：這一步的名稱、老師的想法、題目區和影片按鈕。圖形留著（主持人 2026-12-23）
+  function conceal() {
+    document.querySelectorAll('[data-demo]').forEach(b => {
+      const s = Number(b.dataset.demo), wait = !predicted.has(cycleKey + s), sec = b.closest('.activity'), h2 = sec?.querySelector(':scope > h2'), h1 = document.querySelector('#app h1');
+      const box = b.closest('.answer'); if (box) box.hidden = wait;
+      if (h2) h2.hidden = wait;
+      else if (h1 && wait) { h1.dataset.tutorHide = String(s); h1.textContent = '猜一猜：小方要做什麼？'; }
+      else if (h1?.dataset.tutorHide === String(s)) { delete h1.dataset.tutorHide; h1.textContent = api.title(s); }
+    });
+  }
+
   // ---------- 示範：先點選小方下一步要做什麼，再看小方做 ----------
   function demoPredict() {
     document.querySelectorAll('[data-demo]').forEach(b => { b.textContent = '▶ 看小方做'; });
+    conceal();
     const btn = [...document.querySelectorAll('[data-demo]')].find(b => !predicted.has(cycleKey + b.dataset.demo));
     if (pending && (!btn || pending.step !== Number(btn.dataset.demo) || pending.key !== cycleKey)) drop();   // 按了「上一步」：下一步的問題先收起來，回去時再問
     if (!btn) return;
     const s = Number(btn.dataset.demo), item = api.tutorAsk?.(s), opts = item ? item.options : options(s).map(([, x]) => [action(x), x]);   // item：每一步是獨立小題的活動，改猜小方選哪個答案
-    if (opts.length < 2) return;
+    if (opts.length < 2) { predicted.add(cycleKey + s); conceal(); return; }   // 沒有選項可猜：直接給看
     btn.disabled = true; const key = cycleKey + s;
     if (pending) return;   // 重畫時選擇題還在，不重念也不重排選項
     const name = v => (item ? item.options.find(([, x]) => x === v)?.[0] || '' : action(v)), right = item ? item.right : s;
     say(item ? item.ask + '按一個答案。' : question('小方', s, '接下來要做什麼？'), { buttons: opts, pick: v => {
-      predicted.add(key); const b = document.querySelector(`[data-demo="${s}"]`); if (b) b.disabled = false;
+      predicted.add(key); const b = document.querySelector(`[data-demo="${s}"]`); if (b) b.disabled = false; conceal();
       const ok = v === right, gk = api.act() + '|' + api.cycle();
       if (!guesses.has(gk)) guesses.set(gk, []); guesses.get(gk).push({ step: s + 1, guess: name(v), answer: name(right), ok, ...(item ? { item: true } : {}) }); keep();
       api.log('小方示範選擇', { activity: s + 1, correct: ok, choice: item ? name(v) : api.title(v), answer: item ? name(right) : api.title(s), ...(item ? { kind: '猜答案' } : {}) });

@@ -24,6 +24,7 @@ body:has(.tutor.inline) .lesson-controls{padding-right:0}
 @media(max-width:600px){.tutor.inline{margin:10px 16px 0}}
 .tutor.inline .tutor-bubble{min-height:calc(var(--tutor-line,36px) + 28px)}
 .tutor-note{margin-top:8px!important}
+.activity>h2[hidden],.answer[hidden]{display:none!important}
 .tutor.inline .tutor-note,.tutor.inline .tutor-line{height:var(--tutor-line,36px);overflow-y:auto}
 .tutor-probe{position:absolute;visibility:hidden;margin:0;font-size:19px;line-height:1.6;font-weight:600}
 @media(max-width:640px){.tutor-probe{font-size:17px}}

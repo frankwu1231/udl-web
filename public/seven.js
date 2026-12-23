@@ -309,8 +309,9 @@
     if (!key || !pickVoice()) return;
     const root = $('paper') || document.querySelector('.activity .answer');
     if (!root) return;
-    const prompt = clean(root.querySelector('.lesson-prompt')) || problem().prompt;
-    const question = paper ? '' : clean(root.querySelector('legend') || root.querySelector('.field span, p[data-read]:not(.cue,.subtle,.think-aloud)'));
+    const guess = root.hidden;   // 小老師小方：猜以前題目區是藏起來的，不念這一步的題目
+    const prompt = (!guess && clean(root.querySelector('.lesson-prompt'))) || problem().prompt;
+    const question = paper || guess ? '' : clean(root.querySelector('legend') || root.querySelector('.field span, p[data-read]:not(.cue,.subtle,.think-aloud)'));
     pendingRead = [prompt, question].filter((t, i) => t && (!i || !prompt?.includes(t))).join(' ');
     readWhenReady();
   }

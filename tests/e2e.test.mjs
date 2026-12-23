@@ -3968,7 +3968,12 @@ test('小老師小方：每個面積活動的問句都具體（要做什麼、�
     await page.waitForSelector('#tutorBubble:not([hidden]) [data-tutor]'); seen.push(await page.$eval('#tutorBubble > p', e => e.textContent));
     assert.equal(await page.$eval(`[data-demo="${s}"]`, b => b.textContent), '▶ 看小方做');
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-composite${s}.png` });
+    // 猜以前，步驟名稱、老師的想法和題目都不能先說出答案；猜完才顯示
+    const seenNow = () => page.evaluate(() => [...document.querySelectorAll('#app h1, #app .activity')].map(e => e.innerText).join(' ')), title = await page.evaluate(i => window.areaActs.get('composite').steps[i].title, s);
+    assert.equal((await seenNow()).includes(title), false, `第 ${s + 1} 步先說出了「${title}」`); assert.equal(await page.$eval(`[data-demo="${s}"]`, b => !!b.closest('.think-aloud').offsetParent), false);
+    await page.evaluate(() => { window.__hiddenOk = [...document.querySelectorAll('#app .answer')].every(e => e.hidden); }); assert.equal(await page.evaluate(() => window.__hiddenOk), true);
     await page.click('#tutorBubble [data-tutor="0"]'); assert.match(await page.$eval('#tutorBubble > p', e => e.textContent), /^(對！)?小方要.+。按「看小方做」。$/);
+    assert.ok((await page.$eval('#app h1', e => e.textContent)).includes(title)); assert.ok(await page.isVisible(`[data-demo="${s}"]`));
     if (process.env.SHOT && !s) await page.screenshot({ path: `${process.env.SHOT}-composite-after.png` });
     await page.click(`[data-demo="${s}"]`); assert.equal(await page.$eval('#tutorBubble', b => b.hidden), true);
     await page.waitForFunction(() => !document.querySelector('#next').classList.contains('locked')); await p.next();
