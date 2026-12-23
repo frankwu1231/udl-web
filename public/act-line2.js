@@ -287,7 +287,7 @@
       return { cases, order, three: true, dims: [3, 0, 0], prompt: '三種圖，選最合適的一種。' }; },
     planFigure: () => '',
     steps: [0, 1, 2].map(n => { const ids = ['k0', 'k1', 'k2']; const base = pickStep(n, 'bar', ids[n]);
-      return { ...base, title: `第 ${n + 1} 種資料`, answer: ctx => base.answer(ctx),
+      return { ...base, title: `第 ${n + 1} 種資料`, tutorAsk: ctx => ({ ask: `要畫「${ctx.problem.cases[n]}」，小方會選哪一種圖？`, options: ['bar', 'line', 'pie'].map(k => [chartName[k], k]), right: ctx.problem.order[n] }), answer: ctx => base.answer(ctx),
         check: ctx => { const k = ctx.problem.order[n], a = ctx.answers[ids[n]]; if (!a) return { code: ids[n], msg: '先選一個答案。' }; if (a === k) return null; return { code: ids[n], obs: a === 'line' ? 'wrongChart' : 'wrongChoice', msg: k === 'line' ? '資料有時間的順序，要看變化，用折線圖。' : k === 'pie' ? '要看每一部分占全部多少，用圓形圖。' : '一樣一樣比多少，用長條圖。' }; },
         solve: ctx => { ctx.answers[ids[n]] = ctx.problem.order[n]; }, say: ex => `用${chartName[ex.problem.order[n]]}。`, hints: ['想一想：資料有沒有時間的順序？是不是部分和全部？', '看變化用折線圖；一樣一樣比用長條圖；部分占全部用圓形圖。', '照上一句的規則選。'] }; }),
     reasons: [['order', '看有沒有時間順序'], ['hint', '看提示']], done: () => '看變化用折線圖，比多少用長條圖，看部分占全部用圓形圖。', chant: '變化折線、比較長條、部分圓形。', transfer: '找一找：報紙上的圖，是哪一種？為什麼用它？'

@@ -192,7 +192,7 @@
     const total = type && phase === 'solve' ? pages().length : 0;
     const meter = total > 1 ? `<div class="step-meter" aria-label="解題步驟 ${page + 1}／${total}"><span class="meter-label">解題步驟</span>${pages().map((_, i) => `<span class="dot ${i < page ? 'done' : i === page ? 'now' : ''}">${i + 1}</span>`).join('')}</div>` : '';
     const steps = type && !separate() ? `<nav class="progress" aria-label="學習階段"><span class="stage-label">學習階段</span><span class="${phase === 'plan' ? 'active' : ''}">① 看題、選方法</span><span class="${phase === 'solve' ? 'active' : ''}">② 動手算</span><span class="${phase === 'reflect' ? 'active' : ''}">③ 檢查、回顧</span></nav>${meter}` : '';
-    const banner = type ? { together: '一起做：老師和你一起想、一起做。', demo: '老師示範：先看老師怎麼做，聽老師說出想法。', probe: '小測驗：這次沒有提示，自己試試看就好。' }[mode()] : '';
+    const banner = type ? { together: '一起做：老師和你一起想、一起做。', demo: window.areaTutor?.stage?.() ? '小方示範：先猜小方要做什麼，再看小方做。' : '老師示範：先看老師怎麼做，聽老師說出想法。', probe: '小測驗：這次沒有提示，自己試試看就好。' }[mode()] : '';
     $('app').innerHTML = `<section class="surface"><div class="head"><p class="eyebrow">${type ? `<a class="map-link" href="${mapUrl()}">🗺️ 學習地圖</a>　${(ACT && ACT.info(type) || {}).no || ''} ${nameOf()}${separate() || scheduled() ? '' : ' · 第 ' + cycle + ' 題'}${settings.lessonGoal && !separate() ? `<span class="lesson-goal">　這次：第 ${Math.min(doneHere() + 1, settings.lessonGoal)}／${settings.lessonGoal} 題</span>` : ''}` : esc(ACT ? ACT.pkg.title : '四種圖形面積')}</p><h1 tabindex="-1" data-read>${title}</h1></div>${steps}${banner ? `<p class="mode-banner mode-${mode()}" data-read data-say>${banner}</p>` : ''}<div class="body">${body}</div></section>`;
     addSayButtons($('app'));
     if (phase === 'solve') setTimeout(() => maybeTour(), 0);
@@ -622,7 +622,7 @@
     const thinkText = (first ? first.why : '') + (P() ? P().steps[s].think : C.think[type][s]);
     const togetherText = (first ? first.hints[0] : '') + (P() ? P().steps[s].together : C.together(type)[s]);
     const coach = mode() === 'demo' && !passed ? `<div class="think-aloud"><p data-read data-say>${esc(thinkText)}</p>${button('demo' + s, '▶ 看老師做這一步', 'primary-soft', `data-demo="${s}"`)}</div>`
-      : mode() === 'demo' && passed ? `<p class="think-aloud done" data-read data-say>這一步老師做好了。下一題換你試試看。</p>`
+      : mode() === 'demo' && passed ? `<p class="think-aloud done" data-read data-say>${window.areaTutor?.stage?.() ? '這一步小方做好了。按「下一步」。' : '這一步老師做好了。下一題換你試試看。'}</p>`
       : mode() === 'together' && !passed ? `<p class="think-aloud" data-read data-say>${esc(togetherText)}</p>` : '';
     const panel = level > 0 && !passed ? `<aside id="hintText${s}" class="hint-panel" role="status"><p class="hint-level">提示 ${level}／3</p><p id="hintMessage${s}" data-read data-say>${esc(hintFor(s, level))}</p>${aiMsg[s] ? `<p class="ai-msg" id="aiMsg${s}" data-read data-say>${esc(aiMsg[s])}</p>` : ''}${hintPending === s ? button('ackHint', '我看完了，回去作答', 'primary') : ''}</aside>` : `<aside id="hintText${s}" class="hint-panel" role="status" hidden></aside>`;
     const showFig = P() ? !!P().steps[s].figure : (phase !== 'solve' || current()[0] === s);   // 同一頁有兩個活動時，只放一張圖
@@ -1932,7 +1932,7 @@
   // ---------- 第 22 版：學習小幫手（buddy.js）只透過這些函式讀狀態、做動作 ----------
   function attachBuddy() {
     // 第 26 版第四階段：小老師小方
-    window.areaTutor?.attach({ mode, phase: () => type ? phase : 'map', steps: () => current().filter(s => !isWorked(s)), passed: s => checked.has(s), title: s => titles()[s] || '', titles: () => titles().slice(0, P() ? P().steps.length : 7), act: () => type || '', cycle: () => cycle, log, voice: pickVoice });
+    window.areaTutor?.attach({ mode, phase: () => type ? phase : 'map', steps: () => current().filter(s => !isWorked(s)), passed: s => checked.has(s), title: s => titles()[s] || '', titles: () => titles().slice(0, P() ? P().steps.length : 7), tutorAsk: s => (P() && P().steps[s]?.tutorAsk ? P().steps[s].tutorAsk(ctx()) : null), act: () => type || '', cycle: () => cycle, log, voice: pickVoice });
     window.areaBuddy?.attach({
       settings: () => separate() ? { ...settings, buddy: false, attention: false } : window.areaResearch && !window.areaResearch.cameraAllowed() ? { ...settings, attention: false } : settings, mode, step,
       phase: () => type ? phase : 'map',

@@ -231,6 +231,7 @@
     think: '老師找關鍵字：分完、最多，用公因數；再一起、最少，用公倍數。', together: '一起判斷：用哪一個？',
     answer: ctx => `<p class="lesson-prompt" data-read data-say>${esc(ctx.problem.cases[n].prompt)}</p>${ctx.choice('k' + n, '這一題要找什麼？', [['gcd', '最大公因數'], ['lcm', '最小公倍數']], true)}`,
     check: ctx => { const a = ctx.answers['k' + n], k = ctx.problem.cases[n].kind; return !a ? { code: 'k' + n, msg: '先選一個答案。' } : a === k ? null : { code: 'k' + n, obs: 'gcdLcmSwap', msg: k === 'gcd' ? '題目要平分、全部分完、最多幾份：找最大公因數。' : '題目要等到再一起、最少多少：找最小公倍數。' }; },
+    tutorAsk: ctx => ({ ask: ctx.problem.cases[n].prompt + '小方會找哪一個？', options: [['最大公因數', 'gcd'], ['最小公倍數', 'lcm']], right: ctx.problem.cases[n].kind }),
     solve: ctx => { ctx.answers['k' + n] = ctx.problem.cases[n].kind; }, say: ex => ex.problem.cases[n].kind === 'gcd' ? '平分、分完、最多：最大公因數。' : '再一起、最少：最小公倍數。' });
   A.register('fmWhich', {
     methods, makeProblem: (level, i, rand = Math.random) => { const kinds = shuffle(['gcd', 'lcm', rand() < 0.5 ? 'gcd' : 'lcm'], rand);

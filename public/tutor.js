@@ -9,7 +9,6 @@
 (() => {
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const STAGE_NAME = { demo: '示範', guided: '陪做', faded: '撤除' };
-  const SELF_ASK = ['我在找什麼？', '我要先看哪裡？', '我要怎麼做？', '這樣對嗎？'];
   const FIXED = { right: '對了，你做得很仔細。', wrong: '再看一次圖，慢慢想。', idle: '停一下了。想想看：我在找什麼？', predict: '想一想，下一步要做什麼。', compare: '看看我們兩個哪裡一樣。' };
   const guesses = new Map();   // 示範階段：這一題每一步學生猜小方要做什麼（題末對照用）
   let api = null, root = null, lastStep = null, asked = new Set(), predicted = new Set(), idle = 0, idleSaid = false, cycleKey = '';
@@ -105,33 +104,42 @@
     return right ? [right, ...others].sort(() => Math.random() - 0.5) : [];
   };
 
+  // 問句要具體：先說要做什麼或做到哪裡，再問接下來做什麼，並說要按答案。沒有寫好的活動（其他教材包）用步驟名稱
+  const info = () => (window.areaTutorLines || {})[api.act()];
+  const action = s => info()?.steps[s]?.[0] || api.title(s);
+  const question = (who, s, next) => (s === 0 ? `${info()?.goal || ''}${who}要先做什麼？` : `${who}${info()?.steps[s - 1]?.[1] || `做完「${api.title(s - 1)}」了`}。${next}`) + '按一個答案。';
+
   // ---------- 示範：先點選小方下一步要做什麼，再看小方做 ----------
   function demoPredict() {
+    document.querySelectorAll('[data-demo]').forEach(b => { b.textContent = '▶ 看小方做'; });
     const btn = [...document.querySelectorAll('[data-demo]')].find(b => !predicted.has(cycleKey + b.dataset.demo));
     if (pending && (!btn || pending.step !== Number(btn.dataset.demo) || pending.key !== cycleKey)) drop();   // 按了「上一步」：下一步的問題先收起來，回去時再問
     if (!btn) return;
-    const s = Number(btn.dataset.demo), opts = options(s);
+    const s = Number(btn.dataset.demo), item = api.tutorAsk?.(s), opts = item ? item.options : options(s).map(([, x]) => [action(x), x]);   // item：每一步是獨立小題的活動，改猜小方選哪個答案
     if (opts.length < 2) return;
     btn.disabled = true; const key = cycleKey + s;
     if (pending) return;   // 重畫時選擇題還在，不重念也不重排選項
-    say(`${SELF_ASK[Math.min(SELF_ASK.length - 1, Math.floor(s / 2))]}小方下一步要做什麼？`, { buttons: opts, pick: v => {
+    const name = v => (item ? item.options.find(([, x]) => x === v)?.[0] || '' : action(v)), right = item ? item.right : s;
+    say(item ? item.ask + '按一個答案。' : question('小方', s, '接下來要做什麼？'), { buttons: opts, pick: v => {
       predicted.add(key); const b = document.querySelector(`[data-demo="${s}"]`); if (b) b.disabled = false;
-      const ok = v === s, gk = api.act() + '|' + api.cycle();
-      if (!guesses.has(gk)) guesses.set(gk, []); guesses.get(gk).push({ step: s + 1, guess: api.title(v), answer: api.title(s), ok }); keep();
-      api.log('小方示範選擇', { activity: s + 1, correct: ok, choice: api.title(v), answer: api.title(s) });
-      say(ok ? `對！我要「${api.title(s)}」。看我做。` : `我要先「${api.title(s)}」。看我做。`, { ttl: 5000 });
+      const ok = v === right, gk = api.act() + '|' + api.cycle();
+      if (!guesses.has(gk)) guesses.set(gk, []); guesses.get(gk).push({ step: s + 1, guess: name(v), answer: name(right), ok, ...(item ? { item: true } : {}) }); keep();
+      api.log('小方示範選擇', { activity: s + 1, correct: ok, choice: item ? name(v) : api.title(v), answer: item ? name(right) : api.title(s), ...(item ? { kind: '猜答案' } : {}) });
+      say(`${ok ? '對！' : ''}小方要${item ? `選「${name(right)}」` : name(right)}。按「看小方做」。`, { ttl: 0 });   // 留著，直到學生按下按鈕
+      if (b) b.addEventListener('click', () => { const box = root?.querySelector('#tutorBubble'); if (box && !pending) box.hidden = true; }, { once: true });
     } });
     if (pending) pending.step = s;
   }
   // ---------- 陪做：每到新的一步，點選「我正在做哪一步」 ----------
   function guidedAsk() {
     const s = open(); if (s === undefined || asked.has(cycleKey + s)) return;
-    const opts = options(s); if (opts.length < 2) return;
+    if (api.tutorAsk?.(s)) { asked.add(cycleKey + s); keep(); say('換你了。往下看題目，選一個答案。', { ttl: 6000 }); return; }   // 每一步是獨立小題：沒有「哪一步」可以問
+    const opts = options(s).map(([, x]) => [action(x), x]); if (opts.length < 2) return;
     const key = cycleKey + s;
-    say('你正在做哪一步？', { buttons: opts, pick: v => {
+    say(question('你', s, '現在要做什麼？'), { buttons: opts, pick: v => {
       asked.add(key); keep(); const ok = v === s;   // 回答了才算問過；沒回答就按「上一步」，回來時會再問
       api.log('小方陪做選擇', { activity: s + 1, correct: ok, choice: api.title(v), answer: api.title(s) });
-      say(ok ? '對，就是這一步。我在旁邊看你做。' : `現在是「${api.title(s)}」喔。`, { ttl: 4000 });
+      say(`${ok ? '對！' : `現在要${action(s)}。`}往下看，自己做做看。`, { ttl: 6000 });
     } });
   }
 
@@ -141,15 +149,15 @@
     if (!rows.length) return after();
     let d = document.getElementById('tutorCompare');
     if (!d) { d = document.createElement('dialog'); d.id = 'tutorCompare'; d.className = 'research-dialog tutor-compare'; document.body.append(d); }
-    const right = rows.filter(r => r.ok).length;
-    d.innerHTML = `<h2 data-say>小方做了哪些步驟？</h2><p data-say>看一看，你猜的下一步和小方做的一不一樣。</p>
-      <table class="study-table"><thead><tr><th>步驟</th><th>小方做的</th><th>你猜的</th><th></th></tr></thead><tbody>${rows.map(r => `<tr><td>${r.step}</td><td>${esc(r.answer)}</td><td>${esc(r.guess)}</td><td>${r.ok ? '✓ 一樣' : '不一樣'}</td></tr>`).join('')}</tbody></table>
+    const right = rows.filter(r => r.ok).length, item = rows.some(r => r.item);
+    d.innerHTML = `<h2 data-say>${item ? '小方選了什麼？' : '小方做了哪些步驟？'}</h2><p data-say>${item ? '看一看，你猜的和小方選的一不一樣。' : '看一看，你猜的下一步和小方做的一不一樣。'}</p>
+      <table class="study-table"><thead><tr><th>${item ? '小題' : '步驟'}</th><th>${item ? '小方選的' : '小方做的'}</th><th>你猜的</th><th></th></tr></thead><tbody>${rows.map(r => `<tr><td>${r.step}</td><td>${esc(r.answer)}</td><td>${esc(r.guess)}</td><td>${r.ok ? '✓ 一樣' : '不一樣'}</td></tr>`).join('')}</tbody></table>
       <div class="actions"><button type="button" id="tutorCompareDone" class="primary">好了</button></div>`;
     d.oncancel = e => e.preventDefault();
     d.querySelector('#tutorCompareDone').onclick = () => {
       api.log('題末對照', { activity: 7, cycle, kind: 'demo', steps: rows.length, correct: right === rows.length, score: right });
       guesses.delete(api.act() + '|' + cycle); keep(); d.close(); after();
-      say(right === rows.length ? '你每一步都猜對了！' : '下一題換你試試看，我在旁邊看。', { ttl: 6000 });
+      say(right === rows.length ? '你每一步都猜對了！' : '猜錯沒關係，下一題再猜一次。', { ttl: 6000 });
     };
     d.showModal();
   }
