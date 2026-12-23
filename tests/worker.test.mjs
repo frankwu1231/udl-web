@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../dist/server/index.js';
 import fs from 'node:fs';
+import vm from 'node:vm';
 
 const origin='https://lesson.example';
 const owner='owner-1';
@@ -541,7 +542,7 @@ test('第 26 版第四階段：學生研究階段、小老師小方支持階段�
   const login=async teacher=>(await call('/api/test-login',{method:'POST',body:{username:'test',password:'test-pass',teacher}})).headers.get('set-cookie').split(';')[0];
   const t10=await login('T10');
   await call('/api/study/phases',{method:'POST',user:owner,body:{kind:'student',participant:'T10-S01',phase:'BC'}});
-  assert.deepEqual((await call('/api/study/phase?student=T10-S01',{cookie:t10})).data,{student:'T10-S01',phase:'BC',teacherWait:10,tutorChars:25,showAdvice:1});
+  assert.deepEqual((await call('/api/study/phase?student=T10-S01',{cookie:t10})).data,{student:'T10-S01',phase:'BC',tutorTrack:'',teacherWait:10,tutorChars:25,showAdvice:1});
   assert.equal((await call('/api/study/phase?student=T10-S01',{cookie:await login('T11')})).status,403,'別班老師讀不到');
   let n=0;const rows=(no,act,stage,list)=>list.map(([event,extra])=>({rid:`tu-${++n}-x`,sheet:'操作紀錄',time:`2026-11-0${no} 10:00:${String(n%60).padStart(2,'0')}`,student:'T10-S01',sessionNo:no,actId:act,mode:stage==='demo'?'demo':'self',detail:JSON.stringify({tutorStage:stage,...extra.detail}),event,...extra.top}));
   const save=async r=>assert.equal((await call('/api/records',{method:'POST',cookie:t10,body:{rows:r}})).status,200);
@@ -570,7 +571,24 @@ test('第 26 版第四階段：學生研究階段、小老師小方支持階段�
     reply='再一格一格點過去看看。';assert.equal((await call('/api/tutor/line',{method:'POST',cookie:t10,body})).data.text,reply);
     reply='一個一個點過去看看。';assert.equal((await call('/api/tutor/line',{method:'POST',cookie:t10,body})).data.source,'ai','「一個」不算數字');
     assert.equal((await call('/api/tutor/line',{method:'POST',cookie:t10,body:{...body,event:'answer'}})).status,400);
+    // 雙軌：45 列 90 句固定語句都要通過 AI 版自己的檢查；不合格時退回同一格
+    const box={window:{}};vm.runInNewContext(fs.readFileSync(new URL('../public/tutor-hints.js',import.meta.url),'utf8'),box);const {ROWS}=box.window.areaTutorHints;
+    assert.equal(Object.keys(ROWS).length,45);
+    const ask=(hint,again=false,avoid=[])=>call('/api/tutor/line',{method:'POST',cookie:t10,body:{event:'wrong',stage:'guided',act:'rectangle',hint,again,avoid}});
+    for(const [id,r] of Object.entries(ROWS))for(const again of [false,true]){reply=r[again?'again':'first'];assert.equal((await ask(id,again)).data.source,'ai',id+'：'+reply);}
+    for(const [id,line,avoid] of [['perForArea','題目要算的是裡面喔。'],['perForArea','你不會看題目，是裡面還是邊邊？'],['calc','慢慢來，再試試看。'],['addForArea','格子要用乘的算。'],['compareSize','格子多的是 A 比較大喔。',['A 比較大']],['unitLength','要用平方公分，不是線喔，看方格。'],['calc','再算一次，答案是十五。'],['calc','很棒，再算一次看看。']])
+      {reply=line;const d=(await ask(id,true,avoid)).data;assert.equal(d.source,'fallback',line);assert.equal(d.text,ROWS[id].again);}
+    assert.equal((await ask('nope')).status,400);
   }finally{globalThis.fetch=originalFetch;}
+  // 雙軌設定：只有主持人能設；BC 期間不能改；學生頁讀得到；留歷程
+  const track=(phase,participant='T10-S01',who={user:owner})=>call('/api/study/phases',{method:'POST',...who,body:{kind:'track',participant,phase}});
+  assert.equal((await track('ai','T10-S01',{cookie:t10})).status,403);assert.equal((await track('both')).status,400);assert.equal((await track('ai','T10')).status,400);
+  const phaseOf=async()=>(await call('/api/study/phase?student=T10-S01',{cookie:t10})).data;
+  await call('/api/study/phases',{method:'POST',user:owner,body:{kind:'student',participant:'T10-S01',phase:'B'}});
+  assert.equal((await phaseOf()).tutorTrack,'');assert.equal((await track('ai')).status,200);assert.equal((await track('fixed')).status,200);
+  await call('/api/study/phases',{method:'POST',user:owner,body:{kind:'student',participant:'T10-S01',phase:'BC'}});
+  assert.equal((await track('ai')).data.error,'track_locked');assert.equal((await phaseOf()).tutorTrack,'fixed');assert.equal((await phaseOf()).phase,'BC');
+  assert.deepEqual((await call('/api/study/phases',{user:owner})).data.history.filter(h=>h.kind==='track').map(h=>h.phase),['ai','fixed']);
   // 第三年：教師端 AI 摘要關閉
   assert.equal((await call('/api/teacher/summary',{method:'POST',cookie:t10,body:{student:'T10-S01',act:'rectangle',upTo:4}})).data.error,'summary_off');
 });

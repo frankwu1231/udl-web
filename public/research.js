@@ -321,9 +321,11 @@
   function phasePatch(act) {
     if (!on() || !['B', 'BC'].includes(who.phase)) return null;
     const patch = { ai: false };
-    if (who.phase === 'BC') { patch.buddy = false; if (who.tutor && who.tutor[act] === 'demo') patch.mode = 'demo'; }
+    if (who.phase === 'BC') { patch.buddy = false; if (who.tutor && who.tutor[act] === 'demo') patch.mode = who.tutorDemo?.[act] ? 'self' : 'demo'; }   // 示範階段：每節每個活動先由小方示範 1 題，之後學生自己做（主持人 2026-12-23）
     return patch;
   }
+  // 這一節這個活動已經看小方示範過一題：下一題起學生自己做。存在 who 裡，重新整理後不必再看一次；「開始本節」重新算
+  function demoDone(act) { if (!on() || !act) return; who.tutorDemo = { ...(who.tutorDemo || {}), [act]: true }; keep(sessionStorage, WHO_KEY, who); }
   function cueTeacher(show) { const c = $('researchCue'); if (c) c.hidden = !show; }
   // A 基線期、維持期：網站只做探試
   function phaseGate() {
@@ -364,7 +366,7 @@
       who.sessionNo = await startSession(student, st.device);   // 第 26 版：「開始本節」，這位學生的第幾節
       if (who.sessionNo === null) { who = null; $('researchStart').disabled = false; $('researchWhyNot').textContent = '這個代號不是這個班級的學生，請選這位老師的代號。'; $('researchWhyNot').hidden = false; return; }
       who.overrides = await loadOverrides(student);
-      const ph = await loadPhase(student); who.phase = ph.phase || ''; who.teacherWait = ph.teacherWait || 10; who.adviceOff = ph.showAdvice === 0; who.tutor = {};
+      const ph = await loadPhase(student); who.phase = ph.phase || ''; who.tutorTrack = ph.tutorTrack || ''; who.teacherWait = ph.teacherWait || 10; who.adviceOff = ph.showAdvice === 0; who.tutor = {}; who.tutorDemo = {};
       keep(sessionStorage, WHO_KEY, who); keep(sessionStorage, LAST_KEY, { teacher: who.teacher, device: who.device, group: who.group });
       enqueue('場次', { kind: '開始', device: who.device, group: who.group, cameraConsent: who.camera ? '是' : '否', hasCamera: !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia), browser: navigator.userAgent.slice(0, 200), screen: `${screen.width}x${screen.height}` });
       d.close(); lastActivity = ''; window.areaBuddy?.newStudent(); bar(); api.reset?.(); api.refresh?.(); settingsRow(); api.changed(); flush();
@@ -521,7 +523,7 @@
     saveSettings,
     // 第 26 版第四階段
     phase: () => (on() ? who.phase || '' : ''), teacherWait: () => (on() ? who.teacherWait || 10 : 10),
-    tutorStage: act => (on() && who.tutor ? who.tutor[act] || '' : ''), phasePatch, cueTeacher, adviceOff: () => on() && !!who.adviceOff,
+    tutorStage: act => (on() && who.tutor ? who.tutor[act] || '' : ''), phasePatch, demoDone, tutorTrack: () => (on() ? who.tutorTrack || '' : ''), cueTeacher, adviceOff: () => on() && !!who.adviceOff,
     // 測試與教師說明用
     flush, pending: () => queue().length, VERSION, survey
   };

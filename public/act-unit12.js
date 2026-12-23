@@ -311,6 +311,7 @@
       // 看到第 2 個提示後，句子裡的關鍵字（圍、繞、沿著、鋪、貼滿……）會標出來
       answer: ctx => { const t = esc(ctx.problem.sits[n][1]), key = ctx.hint(n) >= 2 ? t.replace(/(圍一圈|繞著|沿著|一圈|鋪滿|貼滿|刷滿|種滿|蓋滿)/g, '<mark>$1</mark>') : t; return `<p class="lesson-prompt" data-read data-say>${key}</p>${ctx.choice(id, '要算面積，還是周長？', [['area', '面積（蓋滿裡面）'], ['per', '周長（沿著邊一圈）']], true)}`; },
       check: ctx => !ctx.answers[id] ? { code: 'which', msg: '選一個答案。' } : ctx.answers[id] === ctx.problem.sits[n][2] ? null : { code: 'which', obs: ctx.problem.sits[n][2] === 'per' ? 'choseArea' : 'chosePerimeter', msg: ctx.problem.sits[n][2] === 'per' ? '這是沿著邊一圈的長度，是周長。' : '這是要蓋滿裡面，是面積。' },
+      tutorAsk: ctx => ({ ask: ctx.problem.sits[n][1] + '小方會選哪一個？', options: [['面積（蓋滿裡面）', 'area'], ['周長（沿著邊一圈）', 'per']], right: ctx.problem.sits[n][2] }),   // 小老師小方：這三步是三個小題，問「下一步」沒有意義，改猜小方選哪個
       solve: ctx => { ctx.answers[id] = ctx.problem.sits[n][2]; }, say: ex => ex.problem.sits[n][2] === 'per' ? '沿著邊一圈，是周長。' : '蓋滿裡面，是面積。' };
   }
   A.register('which', {

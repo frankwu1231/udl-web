@@ -14,7 +14,7 @@
   const nStep = (n, o) => ({ title: o.title, ask: o.ask, ids: [o.id], hints: o.hints, think: o.think, together: o.together, figure: o.figure, bind: o.bind,
     answer: ctx => `${o.pre ? o.pre(ctx) : ''}${fieldHtml(ctx, o.id, o.label(ctx), n)}`,
     check: ctx => { const v = num(ctx.answers[o.id]); if (v === null) return { code: o.id, msg: '把數填進去。' }; if (Math.abs(v - o.ans(ctx)) < 1e-9) return null;
-      const w = o.wrong ? o.wrong(ctx, v) : null; return { code: o.id, obs: (w && w.obs) || 'other', msg: (w && w.msg) || o.retry || '再算一次。' }; },
+      const w = o.wrong ? o.wrong(ctx, v) : null; return { code: o.id, obs: (w && w.obs) || 'other', msg: (w && w.msg) || o.retry || '再算一次。', ...(w && w.hint ? { hint: w.hint } : {}) }; },   // hint：小老師要用語句表的哪一列（觀察代碼分不出來時才寫）
     solve: ctx => { ctx.answers[o.id] = String(o.ans(ctx)); }, say: o.say });
   // 選一個的一步：o.q(ctx)、o.opts(ctx)、o.ans(ctx)、o.wrong(ctx, a) → {obs, msg}
   const cStep = (n, o) => ({ title: o.title, ask: o.ask, ids: [o.id], hints: o.hints, think: o.think, together: o.together, figure: o.figure, bind: o.bind,
@@ -104,7 +104,7 @@
       nStep(1, { title: '邊條多長', ask: '四個邊都算了嗎？', id: 'per', hints: ['長方形有四個邊。', '兩個長、兩個寬。', '（長 ＋ 寬）× 2。'],
         think: '老師把四個邊加起來：兩個長、兩個寬。', together: '一起算：一圈幾公尺？', figure: ctx => roomSVG(ctx.problem.a, ctx.problem.b, { lines: false }),
         label: () => '邊條一共要幾公尺？', ans: ctx => ctx.problem.per,
-        wrong: (ctx, v) => v === ctx.problem.area ? { obs: 'eqAreaValue', msg: '這是貼滿的面積。邊條是一圈的長。' } : v === ctx.problem.a + ctx.problem.b ? { obs: 'other', msg: '只算了兩個邊。四個邊都要貼。' } : null,
+        wrong: (ctx, v) => v === ctx.problem.area ? { obs: 'eqAreaValue', msg: '這是貼滿的面積。邊條是一圈的長。' } : v === ctx.problem.a + ctx.problem.b ? { obs: 'other', hint: 'halfPer', msg: '只算了兩個邊。四個邊都要貼。' } : null,
         say: ex => `（${ex.problem.a} ＋ ${ex.problem.b}）× 2 ＝ ${ex.problem.per} 公尺。` }),
       cStep(2, { title: '壁報紙要算什麼', ask: '壁報紙貼在哪裡？', id: 'k2', fixed: true, hints: ['壁報紙要貼滿中間。', '貼滿是看裡面有多大。', '把圖的中間塗滿顏色，塗到的是邊，還是裡面？'],
         think: '老師想：壁報紙要貼滿，算面積。', together: '一起想：壁報紙要算什麼？',

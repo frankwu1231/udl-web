@@ -192,7 +192,7 @@
     const total = type && phase === 'solve' ? pages().length : 0;
     const meter = total > 1 ? `<div class="step-meter" aria-label="解題步驟 ${page + 1}／${total}"><span class="meter-label">解題步驟</span>${pages().map((_, i) => `<span class="dot ${i < page ? 'done' : i === page ? 'now' : ''}">${i + 1}</span>`).join('')}</div>` : '';
     const steps = type && !separate() ? `<nav class="progress" aria-label="學習階段"><span class="stage-label">學習階段</span><span class="${phase === 'plan' ? 'active' : ''}">① 看題、選方法</span><span class="${phase === 'solve' ? 'active' : ''}">② 動手算</span><span class="${phase === 'reflect' ? 'active' : ''}">③ 檢查、回顧</span></nav>${meter}` : '';
-    const banner = type ? { together: '一起做：老師和你一起想、一起做。', demo: '老師示範：先看老師怎麼做，聽老師說出想法。', probe: '小測驗：這次沒有提示，自己試試看就好。' }[mode()] : '';
+    const banner = type ? { together: '一起做：老師和你一起想、一起做。', demo: window.areaTutor?.stage?.() ? '小方示範：先猜小方要做什麼，再看小方做。' : '老師示範：先看老師怎麼做，聽老師說出想法。', probe: '小測驗：這次沒有提示，自己試試看就好。' }[mode()] : '';
     $('app').innerHTML = `<section class="surface"><div class="head"><p class="eyebrow">${type ? `<a class="map-link" href="${mapUrl()}">🗺️ 學習地圖</a>　${(ACT && ACT.info(type) || {}).no || ''} ${nameOf()}${separate() || scheduled() ? '' : ' · 第 ' + cycle + ' 題'}${settings.lessonGoal && !separate() ? `<span class="lesson-goal">　這次：第 ${Math.min(doneHere() + 1, settings.lessonGoal)}／${settings.lessonGoal} 題</span>` : ''}` : esc(ACT ? ACT.pkg.title : '四種圖形面積')}</p><h1 tabindex="-1" data-read>${title}</h1></div>${steps}${banner ? `<p class="mode-banner mode-${mode()}" data-read data-say>${banner}</p>` : ''}<div class="body">${body}</div></section>`;
     addSayButtons($('app'));
     if (phase === 'solve') setTimeout(() => maybeTour(), 0);
@@ -309,8 +309,9 @@
     if (!key || !pickVoice()) return;
     const root = $('paper') || document.querySelector('.activity .answer');
     if (!root) return;
-    const prompt = clean(root.querySelector('.lesson-prompt')) || problem().prompt;
-    const question = paper ? '' : clean(root.querySelector('legend') || root.querySelector('.field span, p[data-read]:not(.cue,.subtle,.think-aloud)'));
+    const guess = root.hidden;   // 小老師小方：猜以前題目區是藏起來的，不念這一步的題目
+    const prompt = (!guess && clean(root.querySelector('.lesson-prompt'))) || problem().prompt;
+    const question = paper || guess ? '' : clean(root.querySelector('legend') || root.querySelector('.field span, p[data-read]:not(.cue,.subtle,.think-aloud)'));
     pendingRead = [prompt, question].filter((t, i) => t && (!i || !prompt?.includes(t))).join(' ');
     readWhenReady();
   }
@@ -622,7 +623,7 @@
     const thinkText = (first ? first.why : '') + (P() ? P().steps[s].think : C.think[type][s]);
     const togetherText = (first ? first.hints[0] : '') + (P() ? P().steps[s].together : C.together(type)[s]);
     const coach = mode() === 'demo' && !passed ? `<div class="think-aloud"><p data-read data-say>${esc(thinkText)}</p>${button('demo' + s, '▶ 看老師做這一步', 'primary-soft', `data-demo="${s}"`)}</div>`
-      : mode() === 'demo' && passed ? `<p class="think-aloud done" data-read data-say>這一步老師做好了。下一題換你試試看。</p>`
+      : mode() === 'demo' && passed ? `<p class="think-aloud done" data-read data-say>${window.areaTutor?.stage?.() ? '這一步小方做好了。按「下一步」。' : '這一步老師做好了。下一題換你試試看。'}</p>`
       : mode() === 'together' && !passed ? `<p class="think-aloud" data-read data-say>${esc(togetherText)}</p>` : '';
     const panel = level > 0 && !passed ? `<aside id="hintText${s}" class="hint-panel" role="status"><p class="hint-level">提示 ${level}／3</p><p id="hintMessage${s}" data-read data-say>${esc(hintFor(s, level))}</p>${aiMsg[s] ? `<p class="ai-msg" id="aiMsg${s}" data-read data-say>${esc(aiMsg[s])}</p>` : ''}${hintPending === s ? button('ackHint', '我看完了，回去作答', 'primary') : ''}</aside>` : `<aside id="hintText${s}" class="hint-panel" role="status" hidden></aside>`;
     const showFig = P() ? !!P().steps[s].figure : (phase !== 'solve' || current()[0] === s);   // 同一頁有兩個活動時，只放一張圖
@@ -1150,6 +1151,17 @@
     return answers.unit === 'cm2' ? null : { code: 'unit', obs: 'unitLength', msg: fb.unit[answers.unit] };
   }
 
+  // 小老師 AI 提示版的檢查用：這一步正確選項的文字（在一份複製的作答上算，不會動到學生的作答）
+  function rightTexts(s) {
+    const a = { ...answers }, buttons = [...document.querySelectorAll(`.activity[data-stage="${s}"] [data-choice]`)];
+    try {
+      if (P()) P().steps[s].solve({ ...ctx(), answers: a, state: structuredClone(pState || {}), invalidate() {}, refreshFigure() {}, rerender() {}, log() {} });
+      else Object.assign(a, C.answerKey(type), { pieces: '2' });
+      if (s === 0 && firstJudge()) firstJudge().solve(a);
+    } catch { return []; }
+    return buttons.filter(b => a[b.dataset.choice] === b.dataset.value).map(clean).filter(t => t.length > 1).slice(0, 4).map(t => t.slice(0, 40));
+  }
+
   // 題末對照用：只要看得懂的文字。鋪方格、剪開再拼這類動手做的步驟沒有文字答案，回傳空白
   const readable = t => String(t).split('、').filter(x => x && !/^[a-z][A-Za-z0-9]*$/.test(x)).join('、');
   const shownAnswer = s => readable(answerText(s));
@@ -1214,7 +1226,7 @@
       else if (r.partial || (s === 3 && lineOk && r.code === 'second' && partial)) showStatus($('feedback' + s), '找到了！', true);
       else showStatus($('feedback' + s), r.msg);
     }
-    for (const s of list) if (msgs[s] && !msgs[s].partial && !msgs[s].soft && !msgs[s].blank && !blankStep(s, msgs[s])) { window.areaBuddy?.wrong(s, tried[s]); window.areaTutor?.wrong(s, msgs[s].obs); }
+    for (const s of list) if (msgs[s] && !msgs[s].partial && !msgs[s].soft && !msgs[s].blank && !blankStep(s, msgs[s])) { window.areaBuddy?.wrong(s, tried[s]); window.areaTutor?.wrong(s, msgs[s]); }
     // 第 25 版：選擇題答錯後，圖亮框，並用這一步的提示說要看哪裡，請學生先看圖再選（不鎖按鈕）
     if (mode() !== 'demo') for (const s of list) {
       if (!msgs[s] || msgs[s].partial || msgs[s].soft || msgs[s].blank || blankStep(s, msgs[s])) continue;
@@ -1347,7 +1359,7 @@
     return { hints, retried, steps: steps.size, firstTry: steps.size - retried, met, goal: g, watched, shown: shown.size };
   }
   function resultLine(r) {
-    if (r.watched) return workedSet ? '我的結果：這題是例題，你看完了。' : '我的結果：這題老師做給你看，你看完了。';
+    if (r.watched) return workedSet ? '我的結果：這題是例題，你看完了。' : `我的結果：這題${window.areaTutor?.stage?.() ? '小方' : '老師'}做給你看，你看完了。`;
     return settings.goalKind === 'firstTry' ? `我的結果：${r.steps} 步裡，${r.firstTry} 步一次就答對。` : `我的結果：用了 ${r.hints} 個提示。`;
   }
   function earned(r) {
@@ -1405,7 +1417,7 @@
       ${r.goal === 'any' ? `<p data-read data-say>${resultLine(r)} 你做完了！</p>` : `${choice('selfMet', '你覺得，有沒有達到目標？', C.selfMet, true)}
       ${judged ? `<p class="result-line ${r.met ? 'met' : 'not-met'}" data-read data-say>${resultLine(r)} ${r.met ? '✅ 達到目標了！' : '❌ 這次還沒達到。'}${accurate ? '你自己判斷得很準！' : '我們一起看一下結果。'}</p>` : ''}
       ${judged && !r.met ? `${choice('cause', '想一想，可能是什麼原因？', C.causes)}${answers.cause ? `<p class="notice" data-read data-say>${C.causeTip[answers.cause]}</p>` : ''}` : ''}`}</div>`;
-    const positive = r.watched ? (workedSet ? '你看完了一整題例題！' : '你看完老師的示範了！') : stages.length || helpedStages.length ? (stages.length ? `你在「${stages.join('」「')}」多練習了幾次，現在會了！` : '') + (helpedStages.length ? `「${helpedStages.join('」「')}」看過老師怎麼做了，下次自己試試看。` : '') : r.shown ? '你自己做的步驟，每一步都一次就答對！' : '這題每一步都一次就答對！';
+    const positive = r.watched ? (workedSet ? '你看完了一整題例題！' : `你看完${window.areaTutor?.stage?.() ? '小方' : '老師'}的示範了！`) : stages.length || helpedStages.length ? (stages.length ? `你在「${stages.join('」「')}」多練習了幾次，現在會了！` : '') + (helpedStages.length ? `「${helpedStages.join('」「')}」看過老師怎麼做了，下次自己試試看。` : '') : r.shown ? '你自己做的步驟，每一步都一次就答對！' : '這題每一步都一次就答對！';
     const hintWords = r.hints ? (r.goal === 'g0' ? `你用了 ${r.hints} 個提示。` : `你用了 ${r.hints} 個提示幫自己，很會找幫忙！`) : '你沒有用提示。';
     shell(unitDone ? '完成了！' : '最後一步：寫單位', `${inReflect && !unitDone ? task(6) : (P() ? `<div class="done-banner"><p data-read data-say>${esc(P().done(ctx()))}</p><p class="chant" data-read data-say>${esc(P().chant)}</p><p data-read data-say>${esc(P().transfer)}</p></div>`
         : `<div class="done-banner"><p data-read data-say>面積是 ${esc(answers.total)} 平方公分。</p><p class="chant" data-read data-say>${C.chant[type]}</p><p data-read data-say>${C.transfer[type]}</p></div>`)}
@@ -1932,7 +1944,7 @@
   // ---------- 第 22 版：學習小幫手（buddy.js）只透過這些函式讀狀態、做動作 ----------
   function attachBuddy() {
     // 第 26 版第四階段：小老師小方
-    window.areaTutor?.attach({ mode, phase: () => type ? phase : 'map', steps: () => current().filter(s => !isWorked(s)), passed: s => checked.has(s), title: s => titles()[s] || '', titles: () => titles().slice(0, P() ? P().steps.length : 7), act: () => type || '', cycle: () => cycle, log, voice: pickVoice });
+    window.areaTutor?.attach({ mode, phase: () => type ? phase : 'map', steps: () => current().filter(s => !isWorked(s)), passed: s => checked.has(s), title: s => titles()[s] || '', titles: () => titles().slice(0, P() ? P().steps.length : 7), tutorAsk: s => (P() && P().steps[s]?.tutorAsk ? P().steps[s].tutorAsk(ctx()) : null), kind: () => pProblem?.kind || '', rightTexts, act: () => type || '', cycle: () => cycle, log, voice: pickVoice });
     window.areaBuddy?.attach({
       settings: () => separate() ? { ...settings, buddy: false, attention: false } : window.areaResearch && !window.areaResearch.cameraAllowed() ? { ...settings, attention: false } : settings, mode, step,
       phase: () => type ? phase : 'map',

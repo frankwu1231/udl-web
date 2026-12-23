@@ -12,8 +12,10 @@ const obs=Object.fromEntries(Object.entries(obsBox.window.areaObs.OBS).map(([k,v
 const pkgBox={window:{}};for(const f of fs.readdirSync(publicDir).filter(n=>/^content-[a-z]+\.js$/.test(n)).sort((a,b)=>(a!=='content-area.js')-(b!=='content-area.js')||a.localeCompare(b)))vm.runInNewContext(fs.readFileSync(path.join(publicDir,f),'utf8'),pkgBox);
 const pkgInfo=Object.values(pkgBox.window.lessonPackages).map(p=>({id:p.id,actIds:p.activities.map(a=>a.id),paths:Object.keys(p.paths),probeTypes:p.probeTypes,probeVariants:p.probeVariants||null}));
 if(new Set(pkgInfo.flatMap(p=>p.actIds)).size!==pkgInfo.flatMap(p=>p.actIds).length)throw new Error('Activity ids repeat across lesson packages');
-const source=fs.readFileSync(path.join(root,'worker/index.js'),'utf8').replace('__ASSET_MAP__',JSON.stringify(map)).replace('__LESSON_DEFAULTS__',JSON.stringify(defaults)).replace('__OBS_LABELS__',JSON.stringify(obs)).replace('__LESSON_PACKAGE__',JSON.stringify(pkgInfo));
-if(source.includes('__ASSET_MAP__')||source.includes('__LESSON_DEFAULTS__')||source.includes('__OBS_LABELS__')||source.includes('__LESSON_PACKAGE__'))throw new Error('Asset map or lesson defaults replacement failed');
+// 小老師的錯誤類型提示：學生頁和伺服器（AI 提示版的重點、檢查、退回的固定語句）用同一份
+const hintBox={window:{}};vm.runInNewContext(fs.readFileSync(path.join(publicDir,'tutor-hints.js'),'utf8'),hintBox);const {ROWS,PAIRS}=hintBox.window.areaTutorHints;
+const source=fs.readFileSync(path.join(root,'worker/index.js'),'utf8').replace('__ASSET_MAP__',JSON.stringify(map)).replace('__LESSON_DEFAULTS__',JSON.stringify(defaults)).replace('__TUTOR_HINTS__',JSON.stringify({ROWS,PAIRS})).replace('__OBS_LABELS__',JSON.stringify(obs)).replace('__LESSON_PACKAGE__',JSON.stringify(pkgInfo));
+if(source.includes('__ASSET_MAP__')||source.includes('__LESSON_DEFAULTS__')||source.includes('__OBS_LABELS__')||source.includes('__TUTOR_HINTS__')||source.includes('__LESSON_PACKAGE__'))throw new Error('Asset map or lesson defaults replacement failed');
 fs.mkdirSync(path.join(dist,'server'),{recursive:true});fs.mkdirSync(path.join(dist,'.openai'),{recursive:true});
 fs.writeFileSync(path.join(dist,'server/index.js'),source);fs.copyFileSync(path.join(root,'.openai/hosting.json'),path.join(dist,'.openai/hosting.json'));
 fs.cpSync(path.join(root,'drizzle'),path.join(dist,'drizzle'),{recursive:true});

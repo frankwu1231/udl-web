@@ -22,20 +22,25 @@
     let data; try { data = await S.api('/api/study/phases'); } catch { box.textContent = '讀不到研究階段。'; return; }
     const cur = (kind, who) => (data.current.find(c => c.kind === kind && c.participant === who) || {}).phase || '';
     const opts = (kind, sel) => `<option value="">（未設定）</option>` + data.phases[kind].map(p => `<option value="${p}"${p === sel ? ' selected' : ''}>${S.PHASE[p]}</option>`).join('');
-    const students = data.current.filter(c => c.kind === 'student');
+    const students = data.current.filter(c => c.kind === 'student'), TRACK = { fixed: '固定語句', ai: 'AI 提示' }, trackOnly = data.current.filter(c => c.kind === 'track' && !students.some(s => s.participant === c.participant)).map(c => ({ participant: c.participant, phase: '' }));
     box.innerHTML = `<h2>🧭 研究階段</h2><p class="subtle">第二年依教師切換（基線期關閉 AI 摘要，介入期與維持期開啟）；第三年依學生切換（A、B、BC、維持期）。切換會記下時間。</p>
       <h3>教師</h3><div class="table-scroll"><table class="study-table"><thead><tr><th>教師代號</th><th>目前階段</th><th>切換到</th></tr></thead><tbody>${TEACHERS.map(t => `<tr><td>${t}</td><td>${esc(S.PHASE[cur('teacher', t)] || '未設定')}</td><td><select data-phase-teacher="${t}">${opts('teacher', cur('teacher', t))}</select></td></tr>`).join('')}</tbody></table></div>
       <h3>學生</h3><div class="study-grid"><label>學生代號<input id="phaseStudent" placeholder="T01-S01" maxlength="7"></label><label>階段<select id="phaseStudentSel">${opts('student', '')}</select></label></div><button type="button" id="phaseStudentSave">切換學生階段</button>
-      ${students.length ? `<table class="study-table"><thead><tr><th>學生</th><th>目前階段</th></tr></thead><tbody>${students.map(s => `<tr><td>${esc(s.participant)}</td><td>${esc(S.PHASE[s.phase])}</td></tr>`).join('')}</tbody></table>` : ''}
+      ${students.length + trackOnly.length ? `<table class="study-table"><thead><tr><th>學生</th><th>目前階段</th><th>小方語句</th></tr></thead><tbody>${[...students, ...trackOnly].map(s => { const t = cur('track', s.participant); return `<tr><td>${esc(s.participant)}</td><td>${esc(S.PHASE[s.phase] || '未設定')}</td><td><select data-track="${esc(s.participant)}" aria-label="${esc(s.participant)} 的小方語句"${s.phase === 'BC' && t ? ' disabled' : ''}>${t ? '' : '<option value="">未設定（用固定語句）</option>'}${Object.entries(TRACK).map(([k, n]) => `<option value="${k}"${k === t ? ' selected' : ''}>${n}</option>`).join('')}</select></td></tr>`; }).join('')}</tbody></table><p class="subtle">小方語句：BC 階段的小老師小方，每位學生固定用一軌。「固定語句」說事先寫好的話，「AI 提示」由 AI 依錯誤類型說一句。請在進入 BC 以前選好，BC 期間不能改；每次設定都會留下紀錄。學生按「換學生」重新選代號後才會套用。</p>` : ''}
       <p id="phaseMsg" class="msg" role="status">${esc(note)}</p><button type="button" id="phaseCsv">下載階段切換歷程 CSV</button>`;
     const save = async (kind, participant, phase) => {
       if (!phase) return;
       try { await S.api('/api/study/phases', { kind, participant, phase }); drawPhases(`✓ ${participant} 切換到 ${S.PHASE[phase]}`); if (kind === 'teacher') window.areaY2.draw(); else window.areaY3?.draw?.(); }
       catch { $('phaseMsg').textContent = '沒有存成功，請檢查代號。'; }
     };
+    box.querySelectorAll('[data-track]').forEach(s => s.onchange = async () => {
+      if (!s.value) return;
+      try { await S.api('/api/study/phases', { kind: 'track', participant: s.dataset.track, phase: s.value }); drawPhases(`✓ ${s.dataset.track} 的小方語句設為「${TRACK[s.value]}」`); }
+      catch { await drawPhases('沒有存成功。學生在 BC 階段時不能改小方語句。'); }
+    });
     box.querySelectorAll('[data-phase-teacher]').forEach(s => s.onchange = () => save('teacher', s.dataset.phaseTeacher, s.value));
     $('phaseStudentSave').onclick = () => save('student', $('phaseStudent').value.trim().toUpperCase(), $('phaseStudentSel').value);
-    $('phaseCsv').onclick = () => S.download(`phases_${today()}.csv`, S.toCsv([['類別', '代號', '階段', '操作者', '時間'], ...data.history.map(h => [h.kind === 'teacher' ? '教師' : '學生', h.participant, S.PHASE[h.phase] || h.phase, h.actor, new Date(h.at).toISOString()])]));
+    $('phaseCsv').onclick = () => S.download(`phases_${today()}.csv`, S.toCsv([['類別', '代號', '階段', '操作者', '時間'], ...data.history.map(h => [{ teacher: '教師', track: '小方語句' }[h.kind] || '學生', h.participant, (h.kind === 'track' ? TRACK[h.phase] : S.PHASE[h.phase]) || h.phase, h.actor, new Date(h.at).toISOString()])]));
   }
 
   // ---------- 判準（正式實驗前依前導資料校準） ----------
