@@ -39,7 +39,7 @@
     cutSame: { name: '以為剪開再拼，面積會變', focus: '有沒有多或少', first: '剪開的時候，有拿走什麼嗎？', again: '看看前後的格子，有變多或變少嗎？', words: '剪|格|拿走', leak: '一樣|不變|沒變|沒有變|不會變' },
     pieceRel: { name: '拼好的圖，片數或大小關係錯', focus: '比較原來的一片和拼好的圖', first: '看看拼好的圖，用了幾片一樣的？', again: '把原來的那片和拼好的圖比比看。', words: '拼|片', leak: '一半|除' },
     arrangeSame: { name: '以為排法不同，面積不同', focus: '看用了幾格', first: '每一種排法，用的格子一樣多嗎？', again: '指著每一種排法，唸出它用了幾格。', words: '格', leak: '都一樣|一樣大|不變' },
-    sameNot: { name: '以為一圈一樣長，面積就一樣', focus: '看算出來的數', first: '看看你算出來的數，都一樣嗎？', again: '先比一圈的長，再比裡面的格子。', words: '數|圈|格子', leak: '不一定|不一樣' },
+    sameNot: { name: '以為一圈一樣長，面積就一樣', focus: '看算出來的數', first: '看看你算出來的數，都一樣嗎？', again: '先比一圈的長，再比裡面的格子。', words: '算出來|一圈', leak: '不一定|不一樣' },
     known: { name: '不知道題目給了什麼', focus: '找題目的數字', first: '再讀題目，哪個數已經告訴我們了？', again: '唸出題目裡的數字，它說的是什麼？', words: '題目' },
     cutShape: { name: '切成不好算的形狀', focus: '每一塊是不是長方形', first: '這樣切，每一塊都是長方形嗎？', again: '換一條虛線，再看看切出的形狀。', words: '長方形|虛線|塊', leak: '直的切|橫的切' },
     missPiece: { name: '忘了加另一塊', focus: '每一塊都加', first: '每一塊的面積都加進去了嗎？', again: '指著每一塊，再看看有沒有加到。', words: '塊' },
@@ -98,6 +98,13 @@
     const step = STEPS[act]?.[s]; if (!step) return 'other';   // 其他教材包還沒有自己的語句表
     return step[obs] || SAME[obs] || step['*'] || 'other';
   }
+  // 研究管理頁「試說」用：每一列挑一個會遇到的活動和步驟
+  const EXAMPLE = { perForArea: ['which', 0], areaForPer: ['which', 1], unitLength: ['rectangle', 6], unitArea: ['perimeter', 3], unitRead: ['word', 3], unfinished: ['tile', 1], other: ['word', 1] };
+  function example(id) {
+    if (EXAMPLE[id]) return EXAMPLE[id];
+    for (const [act, steps] of Object.entries(STEPS)) { const s = steps.findIndex(x => Object.values(x).includes(id)); if (s >= 0) return [act, s]; }
+    return ['rectangle', 0];
+  }
   const text = (id, again) => (ROWS[id] || ROWS.other)[again ? 'again' : 'first'];
-  window.areaTutorHints = { ROWS, PAIRS, STEPS, find, text };
+  window.areaTutorHints = { ROWS, PAIRS, STEPS, find, text, example };
 })();

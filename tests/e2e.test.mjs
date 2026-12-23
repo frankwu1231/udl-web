@@ -3807,8 +3807,8 @@ test('小老師小方：換學生後重新提問；按上一步時收起下一�
 });
 test('小老師小方：晚回來的話不會跑到下一步', { skip: skip || !distReady }, async () => {
   const p = await tutorStudent('mixAP', 'guided', {}, { track: 'ai' }), { page } = p, k = await mixKey(p);
-  await page.route('**/api/tutor/line', async r => { await new Promise(x => setTimeout(x, 1200)); await r.fulfill({ json: { text: '遲到的誇獎。', source: 'ai' } }); });
-  await p.choose('judge', k.judge); await p.check(); await p.next(); await page.waitForTimeout(1600);
+  await page.route('**/api/tutor/line', async r => { await new Promise(x => setTimeout(x, 1200)); await r.fulfill({ json: { text: '遲到的提示。', source: 'ai' } }); });
+  await p.choose('judge', k.bad); await p.check(); await p.choose('judge', k.judge); await p.check(); await p.next(); await page.waitForTimeout(1600);
   assert.doesNotMatch(await p.text('#tutorBubble'), /遲到/); assert.match(await p.text('#tutorBubble'), /做什麼/);
   // 沒回答就按上一步再回來，還是會問
   await page.click('#back'); await p.next(); assert.ok(await page.$('#tutorBubble:not([hidden]) [data-tutor]'));
@@ -3866,7 +3866,7 @@ test('小老師小方：長的話不推動下面的答案；先答錯再答對�
   const top = () => page.$eval('.activity [data-choice="judge"]', b => { const r = b.getBoundingClientRect(); return Math.round(r.top + scrollY); });
   let slow = true; await page.route('**/api/tutor/line', async r => { const wrong = r.request().postDataJSON().event === 'wrong'; if (wrong && slow) await new Promise(x => setTimeout(x, 1500)); await r.fulfill({ json: { text: wrong ? '再看一次圖，想一想哪一邊是要沿著走一圈的邊喔。' : '答對的話。', source: 'ai' } }); });
   await p.choose('judge', k.bad); await p.check(); await p.choose('judge', k.judge); await p.check(); await page.waitForTimeout(1900);
-  assert.match(await page.$eval('#tutorBubble', b => { const c = b.cloneNode(true); c.querySelectorAll('rt').forEach(x => x.remove()); return c.textContent; }), /答對的話/);
+  assert.match(await page.$eval('#tutorBubble', b => { const c = b.cloneNode(true); c.querySelectorAll('rt').forEach(x => x.remove()); return c.textContent; }), /對了，你做得很仔細/);
   await p.next(); await page.waitForSelector('#tutorBubble:not([hidden]) [data-tutor]'); await page.click('#tutorBubble [data-tutor]'); await page.reload(); await page.waitForSelector('[data-choice="formula"]'); await page.waitForTimeout(400);
   assert.equal(await page.$('#tutorBubble [data-tutor]'), null, '回答過的步驟重新整理後不再問');
   slow = false; await page.click('#back'); await page.waitForTimeout(150); const before = await top();
@@ -4036,6 +4036,11 @@ test('小老師雙軌：固定語句版不呼叫 AI，同一步再錯換一句�
   assert.equal(await study.$eval(sel, s => s.disabled), false); await study.selectOption(sel, 'ai'); await study.waitForFunction(() => /設為「AI 提示」/.test(document.querySelector('#phaseMsg')?.textContent || ''));
   assert.equal(await study.$eval(sel, s => s.disabled && s.value), 'ai');
   if (process.env.SHOT_DIR) { await study.setViewportSize({ width: 1100, height: 900 }); await study.locator('#phaseSection').screenshot({ path: process.env.SHOT_DIR + '/study.png' }); }
+  // 試說全部錯誤類型：45 種各兩句，列出合格和被擋的原句
+  let n = 0; await study.route('**/api/tutor/line', r => { const b = r.request().postDataJSON(); assert.ok(b.trial && b.hint); return r.fulfill({ json: n++ % 3 ? { text: '看看圖。', source: 'ai', promptVersion: 'tutor-v31' } : { text: '再算。', source: 'fallback', error: 'rejected:number', rejected: '有三個', promptVersion: 'tutor-v31' } }); });
+  await study.click('#tutorTrial'); await study.waitForFunction(() => /試完了：90 句有 60 句合格（67%）/.test(document.querySelector('#tutorTrialMsg').textContent));
+  assert.match(await study.innerText('#tutorTrialOut'), /擋下：有數字/);
+  if (process.env.SHOT_DIR) await study.locator('#aiSection').screenshot({ path: process.env.SHOT_DIR + '/trial.png' });
   const [dl] = await Promise.all([study.waitForEvent('download'), study.click('#phaseCsv')]); assert.match(fs.readFileSync(await dl.path(), 'utf8'), new RegExp(`"小方語句","${p.code}","AI 提示"`));
   assert.deepEqual(p.errors, []); await page.context().close();
 });

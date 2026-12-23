@@ -176,7 +176,10 @@
   // ---------- AI 輸出核對：輸入資料與摘要並排 ----------
   async function drawAi() {
     const box = $('aiSection');
-    box.innerHTML = `<h2>🤖 AI 輸出核對</h2><p class="subtle">每一次 AI 請求都留下輸入、輸出全文、模型與提示詞版本。核對一致率時，把摘要裡每一句可核對的敘述和左邊的資料對照。</p><button type="button" id="aiLoad">顯示最近的 AI 摘要</button><div id="aiOut"></div>`;
+    box.innerHTML = `<h2>🤖 AI 輸出核對</h2><p class="subtle">每一次 AI 請求都留下輸入、輸出全文、模型與提示詞版本。核對一致率時，把摘要裡每一句可核對的敘述和左邊的資料對照。</p><button type="button" id="aiLoad">顯示最近的 AI 摘要</button><div id="aiOut"></div>
+      <h3>小老師小方：試說全部錯誤類型</h3><p class="subtle">請 AI 對語句表的每一種錯誤各說兩句（第一次錯、同一步再錯），看哪些合格。約半分鐘；不會混進學生的紀錄。鎖定實驗參數以前，先在這裡看過 AI 會說什麼。</p>
+      <button type="button" id="tutorTrial">開始試說</button> <button type="button" id="tutorTrialCsv" hidden>下載結果 CSV</button><p id="tutorTrialMsg" class="msg" role="status"></p><div id="tutorTrialOut"></div>`;
+    $('tutorTrial').onclick = tutorTrial;
     $('aiLoad').onclick = async () => {
       let out; try { out = await S.api('/api/study/export?type=ai'); } catch { $('aiOut').textContent = '讀不到。'; return; }
       const list = out.rows.filter(r => r.task === 'summary').slice(0, 30);
@@ -186,6 +189,24 @@
         return `<div class="scn-panel"><p class="subtle">#${r.id}・${esc(r.workspace)}・${esc(r.subject)}・${esc(r.model)}・${esc(r.promptVersion)}・${r.source === 'ai' ? 'AI' : '固定內容（' + esc(r.error) + '）'}・${esc(time(r.at))}</p><div class="study-grid" style="grid-template-columns:minmax(0,3fr) minmax(0,2fr)"><div class="table-scroll">${table}</div><div class="ai-box">${esc(r.text)}</div></div></div>`;
       }).join('') : '<p>還沒有 AI 摘要。</p>';
     };
+  }
+
+  // 小老師 AI 提示版的試說：逐列請 AI 說，被擋下的也列出原句和原因
+  async function tutorTrial() {
+    const H = window.areaTutorHints, L = window.areaTutorLines, btn = $('tutorTrial'), msg = $('tutorTrialMsg');
+    const WHY = { too_long: '太長', number: '有數字', banned_word: '用了不能用的詞', tone: '誇獎或否定學生', answer: '說出答案', off_target: '沒說到重點' };
+    const why = e => WHY[String(e).replace('rejected:', '')] || { ai_limit: '今天的次數用完了', ai_unavailable: '沒有設定 AI', locked_model: '模型和鎖定的不同', locked_prompt: '提示詞和鎖定的不同', ai_timeout: 'AI 太慢' }[e] || e || '';
+    const jobs = Object.entries(H.ROWS).flatMap(([id, r]) => [false, true].map(again => ({ id, again, name: r.name, fixed: H.text(id, again) })));
+    btn.disabled = true; $('tutorTrialCsv').hidden = true; let done = 0, next = 0;
+    const work = async () => { while (next < jobs.length) { const j = jobs[next++], [act, s] = H.example(j.id), title = (L[act]?.steps[s]?.[0] || '').replace(/[^\u4e00-\u9fffA-Za-z0-9 ]/g, '').slice(0, 16);
+      try { Object.assign(j, await S.api('/api/tutor/line', { event: 'wrong', stage: 'guided', act, ...(title ? { stepTitle: title } : {}), hint: j.id, again: j.again, trial: true })); } catch { j.source = 'fallback'; j.error = '連線失敗'; }
+      msg.textContent = `已試 ${++done}／${jobs.length} 句`; } };
+    await Promise.all([work(), work(), work()]); btn.disabled = false;
+    const ok = jobs.filter(j => j.source === 'ai').length, ver = jobs.find(j => j.promptVersion)?.promptVersion || '';
+    msg.textContent = `試完了：${jobs.length} 句有 ${ok} 句合格（${Math.round(ok / jobs.length * 100)}%），其他會改說固定語句。提示詞 ${ver}。`;
+    $('tutorTrialOut').innerHTML = `<div class="table-scroll"><table class="study-table"><thead><tr><th>學生的錯誤</th><th>第幾次</th><th>AI 說的話</th><th>結果</th><th>固定語句</th></tr></thead><tbody>${jobs.map(j => `<tr><td>${esc(j.name)}</td><td>${j.again ? '同一步再錯' : '第一次錯'}</td><td>${esc(j.source === 'ai' ? j.text : j.rejected || '')}</td><td>${j.source === 'ai' ? '✓ 合格' : '擋下：' + esc(why(j.error))}</td><td>${esc(j.fixed)}</td></tr>`).join('')}</tbody></table></div>`;
+    $('tutorTrialCsv').hidden = false;
+    $('tutorTrialCsv').onclick = () => S.download(`tutor_trial_${today()}.csv`, S.toCsv([['錯誤類型', '第幾次', 'AI 說的話', '合格', '原因', '固定語句', '毫秒', '模型', '提示詞版本'], ...jobs.map(j => [j.name, j.again ? '同一步再錯' : '第一次錯', j.source === 'ai' ? j.text : j.rejected || '', j.source === 'ai' ? '是' : '否', j.source === 'ai' ? '' : why(j.error), j.fixed, j.ms ?? '', j.model || '', j.promptVersion || ''])]));
   }
 
   // ---------- 匯出 ----------

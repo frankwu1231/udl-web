@@ -388,7 +388,7 @@ const DEFAULT_RULES={lowAcc:60,highAcc:80,indep:80,minItems:5,upN:3,downN:2,main
 const RULE_LIMITS={lowAcc:[0,100],highAcc:[0,100],indep:[0,100],minItems:[1,20],upN:[1,10],downN:[1,10],maintainN:[1,10],summaryChars:[100,600],stageUp:[0,100],stageDown:[0,100],stageN:[1,10],handsOnN:[1,20],teacherWait:[3,60],tutorChars:[10,40],showAdvice:[0,1]};
 // 第 29 版：實驗參數鎖定。前導試做後主持人按「鎖定」，把模型、提示詞版本、判準門檻與字數上限存成快照。
 // 鎖定期間：判準不能改；AI 的模型或提示詞版本和快照不同時一律改用固定內容（不讓不同的工具混進正式資料）。解鎖要寫理由，留下歷程。
-const SITE_VERSION='v44';
+const SITE_VERSION='v45';
 const PROMPT_VERSIONS=()=>({hint:HINT_PROMPT_VERSION,summary:SUMMARY_PROMPT_VERSION,tutor:TUTOR_PROMPT_VERSION});
 function aiSnapshot(env){const m=modelConfig(env);return {provider:m?.provider||'',model:m?.model||''};}
 async function studyLock(env){try{const row=await env.DB.prepare('SELECT value_json FROM study_config WHERE key = ?').bind('lock').first();return row?JSON.parse(row.value_json):{locked:false,history:[]};}catch{return {locked:false,history:[]};}}
@@ -447,10 +447,10 @@ if(!res.ok)throw new Error('ai_provider_unavailable');let out;try{out=await res.
 let parsed;try{parsed=JSON.parse(String(out.choices?.[0]?.message?.content||''));}catch{throw new Error('ai_invalid_response');}const msg=parsed?.message;if(typeof msg!=='string')throw new Error('ai_invalid_response');return msg.trim();}
 async function logAi(env,row){try{const r=await env.DB.prepare('INSERT INTO ai_outputs (task,workspace,subject,provider,model,prompt_version,input_json,output_text,source,error,ms,at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id').bind(row.task,row.workspace,row.subject||'',row.provider||'',row.model||'',row.promptVersion,JSON.stringify(row.input).slice(0,20000),row.text,row.source,row.error||'',row.ms||0,Date.now()).first();return r?.id??null;}catch{return null;}}
 // check(text) 回傳空字串表示合格；不合格、逾時、沒有額度時改用 fallback（固定內容），並記下原因
-async function aiGateway(env,{task,ws,subject,input,promptVersion,system,user,maxTokens,check,fallback,quota=true}){const m=modelConfig(env),started=Date.now();let text='',source='fallback',error='';
-const lockBad=m?await lockMismatch(env,task,m.provider,m.model,promptVersion):'';if(!m)error='ai_unavailable';else if(lockBad)error=lockBad;else if(quota&&!await useTestAiQuota(env,'gw:'+ws))error='ai_limit';else{try{const t=await chatMessage(m,system,user,maxTokens);const bad=check(t);if(bad)error='rejected:'+bad;else{text=t;source='ai';}}catch(e){error=e.message||'ai_error';}}
-if(source!=='ai')text=fallback;const ms=Date.now()-started,id=await logAi(env,{task,workspace:ws,subject,provider:m?.provider,model:m?.model,promptVersion,input,text,source,error,ms});
-return {id,text,source,error,model:m?.model||'',provider:m?.provider||'',promptVersion,ms};}
+async function aiGateway(env,{task,logTask=task,ws,subject,input,promptVersion,system,user,maxTokens,check,fallback,quota=true}){const m=modelConfig(env),started=Date.now();let text='',source='fallback',error='',rejected='';
+const lockBad=m?await lockMismatch(env,task,m.provider,m.model,promptVersion):'';if(!m)error='ai_unavailable';else if(lockBad)error=lockBad;else if(quota&&!await useTestAiQuota(env,'gw:'+ws))error='ai_limit';else{try{const t=await chatMessage(m,system,user,maxTokens);const bad=check(t);if(bad){error='rejected:'+bad;rejected=String(t).slice(0,200);}else{text=t;source='ai';}}catch(e){error=e.message||'ai_error';}}
+if(source!=='ai')text=fallback;const ms=Date.now()-started,id=await logAi(env,{task:logTask,workspace:ws,subject,provider:m?.provider,model:m?.model,promptVersion,input:rejected&&!Array.isArray(input)?{...input,rejected}:input,text,source,error,ms});   // rejected：被擋下的原句，調整提示詞時要看
+return {id,text,source,error,rejected,model:m?.model||'',provider:m?.provider||'',promptVersion,ms};}
 async function summarize(env,ws,subject,sessions,act){const rules=await studyRules(env),facts=summaryFacts(sessions,act),limit=rules.summaryChars,p=summaryPrompt(facts,limit);
 return {facts,...await aiGateway(env,{task:'summary',ws,subject,input:facts,promptVersion:SUMMARY_PROMPT_VERSION,system:p.system,user:p.user,maxTokens:900,check:t=>summaryCheck(t,facts,limit),fallback:summaryFallback(facts)})};}
 async function eventsBySession(env,ws,student,upTo){const {results}=await env.DB.prepare('SELECT session_no AS no, data_json FROM research_events WHERE workspace = ? AND student = ? AND session_no IS NOT NULL AND session_no <= ? AND session_no NOT IN (SELECT no FROM research_sessions WHERE workspace = ? AND student = ? AND invalid_at IS NOT NULL) ORDER BY session_no, time, rid').bind(ws,student,upTo,ws,student).all();
@@ -795,7 +795,7 @@ await env.DB.batch(st);if(out.reason==='nextActivity')flags.nextActivity=true;if
 return json({student,act,stage:row.stage,...flags,history});}catch{return json({error:'research_storage_unavailable'},503);}}
 
 // 小方的語句：程式決定要說什麼（事件、步驟），AI 只換說法；不能有數字、不超過字數、只說一個動作；不合格就用固定語句
-const TUTOR_PROMPT_VERSION='tutor-v30',TUTOR_EVENTS=new Set(['right','wrong','idle','predict','compare']);
+const TUTOR_PROMPT_VERSION='tutor-v31',TUTOR_EVENTS=new Set(['right','wrong','idle','predict','compare']);
 const TUTOR_FIXED={right:'對了，你做得很仔細。',wrong:'再看一次圖，慢慢想。',idle:'停一下了。想想看：我在找什麼？',predict:'想一想，下一步要做什麼。',compare:'看看我們兩個哪裡一樣。'};
 async function tutorQuota(env,ws){if(!env.DB)return false;try{const day=new Date().toISOString().slice(0,10),row=await env.DB.prepare('INSERT INTO ai_usage (day,scope,calls) VALUES (?,?,1) ON CONFLICT(day,scope) DO UPDATE SET calls=calls+1 WHERE calls<600 RETURNING calls').bind(day,'tutor:'+ws).first();return !!row;}catch{return false;}}
 // 答錯時 AI 說的話另外檢查：不能否定或誇獎學生、不能說出正確選項或關鍵詞、二選一的題目不能只說一邊、要說到這種錯誤該看的地方
@@ -804,17 +804,21 @@ const plainText=t=>String(t).replace(/[^\u4e00-\u9fffA-Za-z0-9×÷＋+－-]/g,''
 function hintLineCheck(t,row,avoid=[]){if(TUTOR_TONE.test(t))return 'tone';const p=plainText(t);if(avoid.some(a=>{const x=plainText(a);return x.length>1&&p.includes(x);})||row.leak&&new RegExp(row.leak.replaceAll('+','\\+')).test(t))return 'answer';
 if(row.pair){const [a,b]=TUTOR_HINTS.PAIRS[row.pair].map(x=>new RegExp(x).test(t));if(a!==b)return 'answer';}return new RegExp(row.words).test(t)?'':'off_target';}
 const hintPrompt=(row,again,limit)=>`你是國小面積課的小老師「小方」，陪一位可能有學習困難的國小學生解題。網站程式已經判斷學生這一步答錯了，也判斷出錯誤的類型。你的工作是照「提示重點」說一句話。${again?'學生在同一步又錯了一樣的地方，請他做一個動作（例如用手指指、點、比、唸、畫），做了就會自己發現。':'這是第一次錯，請他去看某個地方，或問他一個小問題，讓他自己發現。'}
-規則：只說一句話，國小中年級口語，不超過${limit}個字，只說一件事。不可以有任何數字（也不要寫二、兩、三）。不可以說出答案、正確的選項或要用的算法，也不可以說他對或錯、誇獎或批評他。題目是在兩個東西裡選一個時，兩個都要說到，或兩個都不說。不用這些詞：${banned}。要說到提示重點裡的地方，用得上的詞：${row.words.replaceAll('|','、')}。
+規則：只說一句話，國小中年級口語，不超過${limit}個字，只說一件事。不可以有任何數字（也不要寫二、兩、三）。不可以說出答案、正確的選項或要用的算法，也不可以說他對或錯、誇獎或批評他。題目是在兩個東西裡選一個時，兩個都要說到，或兩個都不說。不用這些詞：${banned}。要說到提示重點裡的地方，用得上的詞：${row.words.replaceAll('|','、')}。只說提示重點裡有的東西，不要說畫面上可能沒有的東西，也不要叫他寫、量、剪或圈，除非提示重點有寫。想說「兩個」時，改說「它們」或「每一個」。
 只輸出 JSON 物件 {"message":"語句"}。`;
+// 「兩個、兩邊、兩種」是平常的說法，不當成數字；拼幾片、半格湊幾個的題目，數量就是答案，所以照擋
+const hintNum=(t,id)=>HAS_NUM(['halfCell','pieceRel'].includes(id)?t:t.replace(/兩[個邊種]/g,''));
 async function tutorLine(request,env,who){if(!researchRole(who))return noResearch(who);if(!sameOrigin(request))return json({error:'origin'},403);
-const b=await readJson(request,1024);if(!b||!TUTOR_EVENTS.has(b.event)||!ACT_IDS.includes(b.act)||!TUTOR_STAGES.includes(b.stage)||b.stepTitle!==undefined&&!(typeof b.stepTitle==='string'&&/^[一-鿿0-9A-Za-z ，、（）？]{1,16}$/.test(b.stepTitle))||b.obs!==undefined&&!Object.hasOwn(OBS_LABELS,b.obs)||b.hint!==undefined&&(b.event!=='wrong'||typeof b.hint!=='string'||!Object.hasOwn(TUTOR_HINTS.ROWS,b.hint))||b.again!==undefined&&typeof b.again!=='boolean'||b.avoid!==undefined&&!(Array.isArray(b.avoid)&&b.avoid.length<=4&&b.avoid.every(x=>typeof x==='string'&&x.length<=40)))return json({error:'invalid_input'},400);
+const b=await readJson(request,1024);if(!b||!TUTOR_EVENTS.has(b.event)||!ACT_IDS.includes(b.act)||!TUTOR_STAGES.includes(b.stage)||b.stepTitle!==undefined&&!(typeof b.stepTitle==='string'&&/^[一-鿿0-9A-Za-z ，、（）？]{1,16}$/.test(b.stepTitle))||b.obs!==undefined&&!Object.hasOwn(OBS_LABELS,b.obs)||b.hint!==undefined&&(b.event!=='wrong'||typeof b.hint!=='string'||!Object.hasOwn(TUTOR_HINTS.ROWS,b.hint))||b.again!==undefined&&typeof b.again!=='boolean'||b.avoid!==undefined&&!(Array.isArray(b.avoid)&&b.avoid.length<=4&&b.avoid.every(x=>typeof x==='string'&&x.length<=40))||b.trial!==undefined&&(b.trial!==true||!b.hint))return json({error:'invalid_input'},400);
+if(b.trial&&!isResearcher(who))return notResearcher(who);   // 研究管理頁的「試說」：不混進學生的紀錄（用途是 tutor-test）
 const row=b.hint?TUTOR_HINTS.ROWS[b.hint]:null;
 const rules=await studyRules(env),limit=rules.tutorChars,fixed=row?row[b.again?'again':'first']:TUTOR_FIXED[b.event],input={event:b.event,stage:b.stage,act:b.act,stepTitle:b.stepTitle||'',obs:b.obs?OBS_LABELS[b.obs]:'',...(row?{hint:b.hint,again:!!b.again,focus:row.focus,avoid:b.avoid||[]}:{})};
 const system=row?hintPrompt(row,!!b.again,limit):`你是國小面積課的小老師「小方」，對象是可能有學習困難的國小學生。程式已經決定這次要說的是：${{right:'肯定學生剛剛這一步做對了',wrong:'學生這一步答錯了，提醒他再看一次，不說答案',idle:'學生停了一陣子，提醒他想一想現在在找什麼',predict:'請學生想一想你下一步要做什麼',compare:'請學生對照你和他的作品'}[b.event]}。只輸出一句話，國小中年級口語，不超過${limit}個字，只說一個動作，不可以有任何數字，不說答案，不用這些詞：${banned}。只輸出 JSON 物件 {"message":"語句"}。`;
 const user=`活動：${actTitles[b.act]||b.act}。步驟：${input.stepTitle||'（無）'}。${row?`錯誤類型：${row.name}。提示重點：${row.focus}。`:input.obs?'看到的情形：'+input.obs+'。':''}`;
-if(!await tutorQuota(env,who.ws)){await logAi(env,{task:'tutor',workspace:who.ws,promptVersion:TUTOR_PROMPT_VERSION,input,text:fixed,source:'fallback',error:'ai_limit'});return json({text:fixed,source:'fallback',promptVersion:TUTOR_PROMPT_VERSION});}
-const out=await aiGateway(env,{task:'tutor',quota:false,ws:who.ws,subject:b.event,input,promptVersion:TUTOR_PROMPT_VERSION,system,user,maxTokens:120,check:t=>(!t||t.length>limit?'too_long':HAS_NUM(t)?'number':new RegExp(banned.replaceAll('、','|')).test(t)?'banned_word':'')||(row?hintLineCheck(t,row,b.avoid):''),fallback:fixed});
-return json({text:out.text,source:out.source,model:out.model,promptVersion:out.promptVersion});}
+const task=b.trial?'tutor-test':'tutor';
+if(!await tutorQuota(env,(b.trial?'test:':'')+who.ws)){await logAi(env,{task,workspace:who.ws,promptVersion:TUTOR_PROMPT_VERSION,input,text:fixed,source:'fallback',error:'ai_limit'});return json({text:fixed,source:'fallback',promptVersion:TUTOR_PROMPT_VERSION});}
+const out=await aiGateway(env,{task:'tutor',logTask:task,quota:false,ws:who.ws,subject:b.event,input,promptVersion:TUTOR_PROMPT_VERSION,system,user,maxTokens:120,check:t=>(!t||t.length>limit?'too_long':(row?hintNum(t,b.hint):HAS_NUM(t))?'number':new RegExp(banned.replaceAll('、','|')).test(t)?'banned_word':'')||(row?hintLineCheck(t,row,b.avoid):''),fallback:fixed});
+return json({text:out.text,source:out.source,model:out.model,promptVersion:out.promptVersion,...(b.trial?{error:out.error,rejected:out.rejected,ms:out.ms}:{})});}
 async function tutorExport(env){const {results}=await env.DB.prepare('SELECT workspace, student, act, from_stage AS fromStage, to_stage AS toStage, session_no AS sessionNo, reason, detail_json AS detail, at FROM tutor_stage_changes ORDER BY at, id LIMIT 20000').all();return results;}
 
 // ---------- 第 42 版：第三年學生端研究流程（計算在 public/study-y3.js，這裡只存名單、給紀錄） ----------

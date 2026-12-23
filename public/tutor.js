@@ -106,7 +106,7 @@
     const from = here(), no = ++latest, valid = extra.valid || (() => on() && here() === from && no === latest);
     const st = trying() ? 'guided' : stage(), body = { event, stage: st, act: api.act(), ...(s !== undefined && api.title(s) ? { stepTitle: cleanTitle(api.title(s)) || undefined } : {}), ...(extra.obs ? { obs: extra.obs } : {}), ...(extra.hint ? { hint: extra.hint, again: extra.again > 1, avoid: extra.avoid } : {}) };
     let text = extra.text || FIXED[event], source = 'fixed', promptVersion = '';
-    if (track() === 'ai') try {
+    if (track() === 'ai' && (event === 'wrong' || event === 'idle')) try {   // 答對、題末對照兩軌都用固定語句：只比答錯和停頓時的提示
       const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 3000);
       const res = await fetch('/api/tutor/line', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: ctl.signal, cache: 'no-store' });
       clearTimeout(t); const out = await res.json();
