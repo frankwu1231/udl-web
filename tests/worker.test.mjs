@@ -579,6 +579,15 @@ test('第 26 版第四階段：學生研究階段、小老師小方支持階段�
     for(const [id,line,avoid] of [['perForArea','題目要算的是裡面喔。'],['perForArea','你不會看題目，是裡面還是邊邊？'],['calc','慢慢來，再試試看。'],['addForArea','格子要用乘的算。'],['compareSize','格子多的是 A 比較大喔。',['A 比較大']],['unitLength','要用平方公分，不是線喔，看方格。'],['calc','再算一次，答案是十五。'],['calc','很棒，再算一次看看。']])
       {reply=line;const d=(await ask(id,true,avoid)).data;assert.equal(d.source,'fallback',line);assert.equal(d.text,ROWS[id].again);}
     assert.equal((await ask('nope')).status,400);
+    // 「兩個」是平常說法，可以用；拼幾片的題目照擋。被擋的原句留在紀錄裡
+    reply='看看它們算出來的兩個數一樣嗎？';assert.equal((await ask('sameNot')).data.source,'ai');
+    reply='拼好的圖用了兩個圖嗎？';assert.equal((await ask('pieceRel')).data.source,'fallback');
+    reply='請用手指一指格子裡的數。';assert.equal((await ask('sameNot',true)).data.source,'fallback','畫面的格子裡沒有數');
+    const last=(await call('/api/study/export?type=ai',{user:owner})).data.rows[0];assert.equal(JSON.parse(last.input).rejected,reply);assert.equal(last.task,'tutor');
+    // 試說：只有主持人能用，紀錄的用途另外標
+    const trial=who=>call('/api/tutor/line',{method:'POST',...who,body:{event:'wrong',stage:'guided',act:'rectangle',hint:'calc',again:false,trial:true}});
+    assert.equal((await trial({cookie:t10})).status,403);const tr=(await trial({user:owner})).data;assert.equal(tr.rejected,reply);assert.equal(tr.error,'rejected:off_target');
+    assert.equal((await call('/api/study/export?type=ai',{user:owner})).data.rows[0].task,'tutor-test');
   }finally{globalThis.fetch=originalFetch;}
   // 雙軌設定：只有主持人能設；BC 期間不能改；學生頁讀得到；留歷程
   const track=(phase,participant='T10-S01',who={user:owner})=>call('/api/study/phases',{method:'POST',...who,body:{kind:'track',participant,phase}});
@@ -777,7 +786,7 @@ test('第 29 版：實驗參數鎖定（判準不能改、AI 工具和快照不�
   const login=async teacher=>(await call('/api/test-login',{method:'POST',body:{username:'test',password:'test-pass',teacher}})).headers.get('set-cookie').split(';')[0];
   const t11=await login('T11');
   assert.equal((await call('/api/study/lock',{cookie:t11})).status,403,'只有主持人');
-  const g=(await call('/api/study/lock',{user:owner})).data;assert.equal(g.lock.locked,false);assert.equal(g.current.provider,'deepseek');assert.equal(g.current.siteVersion,'v44');
+  const g=(await call('/api/study/lock',{user:owner})).data;assert.equal(g.lock.locked,false);assert.equal(g.current.provider,'deepseek');assert.equal(g.current.siteVersion,'v45');
   const locked=await call('/api/study/lock',{method:'POST',user:owner,body:{action:'lock',reason:'前導試做結束'}});
   assert.equal(locked.status,200);assert.equal(locked.data.lock.snapshot.model,'deepseek-flash');assert.equal(locked.data.lock.snapshot.rules.lowAcc,60);assert.deepEqual(Object.keys(locked.data.lock.snapshot.promptVersions),['hint','summary','tutor']);
   assert.equal((await call('/api/study/lock',{method:'POST',user:owner,body:{action:'lock'}})).status,409);
