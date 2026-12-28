@@ -4167,9 +4167,15 @@ test('第 46 版：解除綁定或開始本節一直沒回應，下一位最多�
   for (const [g, v] of [['teacher', 'T03'], ['num', '13'], ['device', '電腦'], ['camera', 'no']]) await page.click(`#researchWho [data-pick="${g}"] [data-v="${v}"]`);
   const t1 = Date.now(); await page.click('#researchStart');
   assert.equal(await page.$eval('#researchWho [data-pick="num"] [data-v="14"]', b => b.disabled), true, '等待時不能改學生號碼');
-  await page.waitForFunction(() => !document.querySelector('#researchWho[open]'), null, { timeout: 20000 });
-  assert.ok(Date.now() - t1 < 14000, '開始本節沒有卡住');
-  assert.match(await p.text('#researchBar'), /T03-S13/);
+  // 逾時：不改用這台電腦的節次（會和正式節次重號），請老師再按一次；按鈕放開
+  await page.waitForFunction(() => /網路太慢/.test(document.getElementById('researchWhyNot')?.textContent || ''), null, { timeout: 20000 });
+  assert.ok(Date.now() - t1 < 12000, '開始本節沒有卡住');
+  assert.equal(await page.$eval('#researchStart', b => b.disabled), false);
   await page.unroute('**/api/sessions/start');
+  await page.click('#researchStart'); await page.waitForFunction(() => !document.querySelector('#researchWho[open]'));
+  assert.match(await p.text('#researchBar'), /T03-S13/);
+  // 正式節次也記在這台電腦：之後連不上時接著往後編
+  const local = await page.evaluate(() => Object.entries(JSON.parse(localStorage.getItem('area-research-sessions-v26') || '{}')).find(([k]) => k.endsWith('|T03-S13'))?.[1]);
+  assert.equal(local, await page.evaluate(() => JSON.parse(sessionStorage.getItem('area-research-who-v22')).sessionNo), '本機記下伺服器給的正式節次');
   assert.deepEqual(p.errors, []);
 });
