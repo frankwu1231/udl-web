@@ -19,7 +19,7 @@ async function equalSecret(a,b){const digest=async x=>new Uint8Array(await crypt
 // 登入身分（第 24 版）：v1 = 舊的共用測試帳號；v2 = 測試帳號＋教師代號（各自的工作區），或學生用班級代碼登入
 const TEACHER_CODE=/^T(0[1-9]|1[0-2])$/,CLASS_CODE=/^[2-9A-HJKMNP-Z]{6}$/,CODE_CHARS='23456789ABCDEFGHJKMNPQRSTUVWXYZ';
 async function readSession(request,env){if(!env.TEST_SESSION_SECRET)return null;const cookie=request.headers.get('cookie')||'',part=cookie.split(';').map(x=>x.trim()).find(x=>x.startsWith(testCookie+'='));if(!part)return null;const token=part.slice(testCookie.length+1),pieces=token.split('.');
-const v1=pieces.length===4&&pieces[0]==='v1',v2=pieces.length===6&&pieces[0]==='v2';if(!(v1||v2)||!/^\d{10,13}$/.test(pieces[1])||!/^[a-f0-9]{32}$/.test(pieces[2]))return null;const expires=Number(pieces[1]);if(expires<Date.now()||expires>Date.now()+13*60*60*1000)return null;
+const v1=pieces.length===4&&pieces[0]==='v1',v2=pieces.length===6&&pieces[0]==='v2';if(!(v1||v2)||!/^\d{10,13}$/.test(pieces[1])||!/^[a-f0-9]{32}$/.test(pieces[2]))return null;const expires=Number(pieces[1]);if(expires<=Date.now()||expires>Date.now()+13*60*60*1000)return null;
 if(v2&&!((pieces[3]==='t'&&(pieces[4]==='test'||TEACHER_CODE.test(pieces[4])))||(pieces[3]==='s'&&CLASS_CODE.test(pieces[4]))))return null;const signed=pieces.slice(0,-1).join('.');if(!await equalSecret(pieces.at(-1),await hmac(env.TEST_SESSION_SECRET,signed)))return null;
 return v1?{kind:'t',ws:'test'}:{kind:pieces[3],ws:pieces[4]};}
 async function classRow(env,code){if(!env.DB)return null;try{return await env.DB.prepare('SELECT code, workspace, label, expires_at, revoked FROM class_codes WHERE code = ?').bind(code).first();}catch{return null;}}

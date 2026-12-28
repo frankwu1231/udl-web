@@ -1183,6 +1183,11 @@ test('第 24 版：老師建立班級代碼，學生掃 QR code 的連結就進�
   await s.goto(base + '/teacher.html'); assert.match(s.url(), /seven\.html$/, '學生進不了教師備課');
   // 打錯代碼會提示
   const ctx2 = await browser.newContext(); const w = await ctx2.newPage(); await w.goto(base + '/?class=ZZZZZZ'); await w.waitForFunction(() => /找不到這個代碼/.test(document.getElementById('status').textContent));
+  // 第 46 版：「換一個班級」會清掉研究工具列選的學生（重新登入後要重選、重新開始本節）
+  await s.goto(base + '/'); await s.evaluate(() => sessionStorage.setItem('area-research-who-v22', '{"student":"T01-S03"}'));
+  await s.waitForSelector('#logout:not([hidden])'); await s.click('#logout'); await s.waitForFunction(() => document.getElementById('logout').hidden);
+  assert.equal(await s.evaluate(() => sessionStorage.getItem('area-research-who-v22')), null);
+  await s.goto(`${base}/?class=${code}`); await s.waitForURL(/seven\.html/);
   // 停用後學生就進不去
   t.once('dialog', d => d.accept()); await t.click('[data-class-off]'); await t.waitForTimeout(150);
   assert.equal((await s.evaluate(async () => (await fetch('/api/session')).json())).student, false);
@@ -4137,3 +4142,20 @@ test('第 46 版：研究管理頁列出學生的學習紀錄開關；研究中�
   await ctx.close();
 });
 const p2 = page => page.$eval('#recordMsg', m => m.innerText);
+
+test('第 46 版：解除綁定一直沒回應，下一位最多等十幾秒就能開始；等待時「老師自己試用」也鎖住', { skip: skip || !distReady }, async () => {
+  const p = await student('rectangle', { buddyVoice: false, __research: { url: '', key: '', teachers: 4, students: 20, server: true } }), { page } = p;
+  await pickWho(page, { teacher: 'T03', num: '11' });
+  await page.waitForFunction(() => window.areaResearch.recordOn() !== undefined);
+  let unbinds = 0; await page.route('**/api/my-record/unbind', () => { unbinds++; });   // 不回應
+  await page.click('#researchNext'); await page.click('#researchEndSkip');
+  await page.waitForSelector('#researchWho[open]');
+  for (const [g, v] of [['teacher', 'T03'], ['num', '12'], ['device', '電腦'], ['camera', 'no']]) await page.click(`#researchWho [data-pick="${g}"] [data-v="${v}"]`);
+  const t0 = Date.now(); await page.click('#researchStart');
+  assert.equal(await page.$eval('#researchSkip', b => b.disabled), true, '等待時不能切到老師試用');
+  await page.waitForFunction(() => !document.querySelector('#researchWho[open]'), null, { timeout: 20000 });
+  assert.ok(Date.now() - t0 < 16000, '沒有卡住'); assert.equal(unbinds, 3, '每次逾時後重試，共 3 次');
+  assert.match(await p.text('#researchBar'), /T03-S12/);
+  await page.unroute('**/api/my-record/unbind');
+  assert.deepEqual(p.errors, []);
+});

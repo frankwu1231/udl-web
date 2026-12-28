@@ -33,7 +33,8 @@
   };
   // 第 29 版：共用平板。登出或換班級時，清掉這個分頁裡上一位學生的作答、反思文字、做到一半的題目和鏡頭同意。
   // 研究紀錄還沒上傳的佇列、小測驗還沒送出的答案不清（清了資料會不見），由研究工具列的「換學生」處理。
-  const STUDENT_KEYS = ['area-records-v16', 'area-fading-v21', 'area-reading-v18', 'act-draft-v28', 'line-record-v28', 'area-buddy-camera-v22'];
+  // 第 46 版：也清掉研究工具列選的學生與節次（area-research-who-v22）。重新登入後學習紀錄的綁定已失效，要重新選學生、開始本節。
+  const STUDENT_KEYS = ['area-research-who-v22', 'area-records-v16', 'area-fading-v21', 'area-reading-v18', 'act-draft-v28', 'line-record-v28', 'area-buddy-camera-v22'];
   const clearStudent = () => { try { STUDENT_KEYS.forEach(k => sessionStorage.removeItem(k)); } catch { /* 存不了就沒有東西要清 */ } };
   $('logout').onclick = async () => { clearStudent(); await fetch('/api/test-logout', { method: 'POST', cache: 'no-store' }); await refresh(); };
   // QR code 的網址是 /?class=代碼：掃了就直接進去
