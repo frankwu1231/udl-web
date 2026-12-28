@@ -212,7 +212,7 @@
       ${['B', 'BC'].includes(who.phase) ? `<div class="teacher-prompts"><span id="researchCue" class="cue" hidden>⏱ 學生停了一陣子</span><span>教師提示：</span>${TEACHER_PROMPTS.map(([k, t]) => `<button type="button" data-tp="${k}">${t}</button>`).join('')}</div>` : ''}
       <div class="ops"><button type="button" id="researchSurveyOpen">🗳️ 學生問卷</button><button type="button" id="researchNext">換學生</button><button type="button" id="researchClass">📝 這節課結束</button></div>
       <details class="more" id="researchMore"${moreOpen() ? ' open' : ''}><summary>更多（其他紀錄、小測驗、本節作廢、上傳）</summary><div class="quick">${QUICK.filter(([k]) => k !== 'help').map(([k, t]) => `<button type="button" data-quick="${k}">${t}</button>`).join('')}</div>
-      <div class="ops"><span id="researchCount" class="count"></span>${serverOn() ? '<button type="button" id="researchProbe">🧪 小測驗</button>' : ''}${serverOn() && who.sessionNo ? '<button type="button" id="researchInvalid">🚫 本節作廢</button>' : ''}<button type="button" id="researchFlush">立即上傳</button></div></details>`;
+      <div class="ops"><span id="researchCount" class="count"></span>${serverOn() ? '<button type="button" id="researchProbe">🧪 小測驗</button>' : ''}${serverOn() && who.sessionNo ? '<button type="button" id="researchInvalid">🚫 本節作廢</button>' : ''}${serverOn() && who.recordOn !== undefined ? `<button type="button" id="researchRecord" aria-pressed="${!!who.recordOn}">📒 學生看學習紀錄：${who.recordOn ? '開' : '關'}</button>` : ''}<button type="button" id="researchFlush">立即上傳</button></div></details>`;
     $('researchMore').addEventListener('toggle', () => { try { sessionStorage.setItem(MORE_KEY, $('researchMore').open ? '1' : '0'); } catch { /* 略過 */ } });
     el.querySelectorAll('[data-quick]').forEach(b => b.onclick = () => {
       const k = b.dataset.quick, t = QUICK.find(x => x[0] === k)[1];
@@ -232,6 +232,7 @@
     // 第 26 版：每節開始時的探試（另一頁，沒有提示與小方；做完回到這裡）
     if ($('researchProbe')) $('researchProbe').onclick = async () => { await flush(); location.href = 'probe.html'; };
     if ($('researchInvalid')) $('researchInvalid').onclick = () => invalidSession();
+    if ($('researchRecord')) $('researchRecord').onclick = () => recordSwitch(!who.recordOn);
     $('researchSurveyOpen').onclick = () => survey();
     $('researchNext').onclick = () => endStudent();
     $('researchClass').onclick = () => classEnd();
@@ -272,6 +273,52 @@
       api.log('本節作廢', { reason: st.reason, note: INVALID_REASONS.find(x => x[0] === st.reason)[1], by: '老師' });
       d.close(); toast(`已把第 ${no} 節作廢。`);
     };
+  }
+
+  // ---------- 第 46 版：學生自己的學習紀錄（學習地圖「📒 我的學習紀錄」） ----------
+  // 開關依學生代號存在網站資料庫：沒設定過時，有研究階段或做過探試的學生預設關閉，其他預設打開。
+  async function loadRecord(student) {
+    if (!serverOn()) return null;
+    try { const res = await fetch('/api/my-record?student=' + encodeURIComponent(student), { cache: 'no-store' }); const out = await res.json(); return res.ok ? out : null; } catch { return null; }
+  }
+  function keepRecordState(out) {
+    if (!out || !who || who.off) return;
+    const was = who.recordOn; who.recordOn = !!out.on; who.recordStudy = !!out.study; keep(sessionStorage, WHO_KEY, who);
+    if (was !== who.recordOn) { bar(); api.changed(); }
+  }
+  // 學生打開紀錄時：先把還沒上傳的傳上去，再讀；還在佇列裡的每題摘要也併進來（剛做完的那一題不會漏掉）
+  async function fetchRecord() {
+    if (!on() || !serverOn() || !who.recordOn) return null;
+    await flush();
+    const out = await loadRecord(who.student); if (!out) return null;
+    keepRecordState(out); if (!out.on) return out;
+    const acts = out.acts || {}, num = v => v === '' || v == null || !Number.isFinite(Number(v)) ? null : Math.max(0, Number(v));
+    for (const r of queueOf('server')) {
+      if (r.sheet !== '每題摘要' || r.student !== who.student || !r.actId || r.mode === 'demo' || r.mode === 'probe') continue;
+      (acts[r.actId] = acts[r.actId] || []).push({ time: String(r.time || '').slice(0, 16), sessionNo: r.sessionNo || null, hints: num(r.hints), firstTry: num(r.firstTry), steps: num(r.steps), goalMet: r.goalMet === '是' && r.watched !== '是' });
+    }
+    for (const k of Object.keys(acts)) acts[k] = acts[k].slice(-5);
+    return { ...out, acts };
+  }
+  async function recordSwitch(turnOn, confirmed = false) {
+    if (turnOn && who.recordStudy && !confirmed) {
+      const d = dialog('researchRecordDlg', `<h2>📒 打開「${esc(who.student)}」的學習紀錄？</h2>
+        <p>這位學生有研究階段${who.phase ? `（目前：${esc(who.phase)}）` : ''}或做過探試。讓學生看到自己的進步是一種新的回饋，實驗進行中打開可能影響結果。維持期結束後再打開比較安全。</p>
+        <p class="msg" id="researchRecordMsg" role="status"></p>
+        <div class="actions"><button type="button" id="researchRecordYes">確定打開（會記進設定變更）</button><button type="button" id="researchRecordNo" class="primary">先不要</button></div>`);
+      $('researchRecordNo').onclick = () => d.close();
+      $('researchRecordYes').onclick = async () => { const err = await recordSwitch(true, true); if (err) $('researchRecordMsg').textContent = err; else d.close(); };
+      return '';
+    }
+    let res; try { res = await fetch('/api/my-record', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ student: who.student, on: turnOn, sessionNo: who.sessionNo ?? null, ...(confirmed ? { confirm: true } : {}) }), cache: 'no-store' }); } catch { res = null; }
+    const err = res && !res.ok ? (await res.json().catch(() => ({}))).error : '';
+    if (err === 'in_study' && !confirmed) { who.recordStudy = true; keep(sessionStorage, WHO_KEY, who); return recordSwitch(true); }   // 這節開始後才設了研究階段：改成先確認
+    const text = !res ? '連不上網站，請稍後再試。' : err === 'teacher_required' ? '用班級代碼登入的平板不能改，請用教師代號登入，或請主持人在研究管理頁設定。' : err === 'in_study' ? '這位學生在研究中，要先確認才能打開。' : !res.ok ? '沒有存成功，請稍後再試。' : '';
+    if (text) { toast(text); return text; }
+    who.recordOn = turnOn; keep(sessionStorage, WHO_KEY, who);
+    api.log('學習紀錄開關', { kind: turnOn ? '開' : '關', by: '老師' });
+    toast(turnOn ? '學生現在可以在學習地圖看自己的學習紀錄。' : '已關閉學生的學習紀錄。');
+    bar(); api.changed(); return '';
   }
 
   // ---------- 第 26 版：節次與學生個別設定（存在網站資料庫） ----------
@@ -366,6 +413,7 @@
       who.sessionNo = await startSession(student, st.device);   // 第 26 版：「開始本節」，這位學生的第幾節
       if (who.sessionNo === null) { who = null; $('researchStart').disabled = false; $('researchWhyNot').textContent = '這個代號不是這個班級的學生，請選這位老師的代號。'; $('researchWhyNot').hidden = false; return; }
       who.overrides = await loadOverrides(student);
+      const rec = await loadRecord(student); who.recordOn = !!rec?.on; who.recordStudy = !!rec?.study; if (!rec) delete who.recordOn;
       const ph = await loadPhase(student); who.phase = ph.phase || ''; who.tutorTrack = ph.tutorTrack || ''; who.teacherWait = ph.teacherWait || 10; who.adviceOff = ph.showAdvice === 0; who.tutor = {}; who.tutorDemo = {};
       keep(sessionStorage, WHO_KEY, who); keep(sessionStorage, LAST_KEY, { teacher: who.teacher, device: who.device, group: who.group });
       enqueue('場次', { kind: '開始', device: who.device, group: who.group, cameraConsent: who.camera ? '是' : '否', hasCamera: !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia), browser: navigator.userAgent.slice(0, 200), screen: `${screen.width}x${screen.height}` });
@@ -508,7 +556,7 @@
       const scope = (cfg.url || 'server') + '|' + (a.scope || '');
       if (who && who.scope !== scope) { who = null; try { sessionStorage.removeItem(WHO_KEY); } catch { /* 略過 */ } }
       scopeKey = scope;
-      if (!who) chooseWho(); else { bar(); settingsRow(); phaseGate(); ensureTutor(a.activity().id); if (serverOn()) loadOverrides(who.student).then(o => { if (who && !who.off) { who.overrides = o; keep(sessionStorage, WHO_KEY, who); api.refresh?.(); api.changed(); } }); }
+      if (!who) chooseWho(); else { bar(); settingsRow(); phaseGate(); ensureTutor(a.activity().id); if (serverOn()) { loadOverrides(who.student).then(o => { if (who && !who.off) { who.overrides = o; keep(sessionStorage, WHO_KEY, who); api.refresh?.(); api.changed(); } }); if (!who.off) loadRecord(who.student).then(keepRecordState); } }
       flush();
     },
     record,
@@ -521,6 +569,8 @@
     sessionNo: () => (on() ? who.sessionNo ?? null : null),
     student: () => (on() ? who.student : ''),
     saveSettings,
+    // 第 46 版：學生自己的學習紀錄
+    recordOn: () => !!(on() && serverOn() && who.recordOn), fetchRecord,
     // 第 26 版第四階段
     phase: () => (on() ? who.phase || '' : ''), teacherWait: () => (on() ? who.teacherWait || 10 : 10),
     tutorStage: act => (on() && who.tutor ? who.tutor[act] || '' : ''), phasePatch, demoDone, tutorTrack: () => (on() ? who.tutorTrack || '' : ''), cueTeacher, adviceOff: () => on() && !!who.adviceOff,

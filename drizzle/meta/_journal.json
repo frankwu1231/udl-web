@@ -78,6 +78,13 @@
       "when": 1794500006000,
       "tag": "0010_y3_outside_events",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1794500007000,
+      "tag": "0011_my_record",
+      "breakpoints": true
     }
   ]
 }

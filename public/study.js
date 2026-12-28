@@ -13,7 +13,7 @@
     try { const me = await S.api('/api/session'); if (!me.authenticated) { location.href = '/'; return; } if (!me.teacher || me.test) { $('status').textContent = '這一頁只給研究人員（主持人帳號）使用。'; return; } }
     catch { $('status').textContent = '讀不到登入狀態。'; return; }
     $('status').textContent = ''; $('body').hidden = false;
-    drawPhases(); window.areaY2.draw(); drawLock(); drawRules(); drawScenarios(); drawProbes(); drawDirection(); drawAi(); drawExport();
+    drawPhases(); drawRecord(); window.areaY2.draw(); drawLock(); drawRules(); drawScenarios(); drawProbes(); drawDirection(); drawAi(); drawExport();
   }
 
   // ---------- 研究階段：第二年依教師、第三年依學生，每次切換都留時間與操作者 ----------
@@ -41,6 +41,30 @@
     box.querySelectorAll('[data-phase-teacher]').forEach(s => s.onchange = () => save('teacher', s.dataset.phaseTeacher, s.value));
     $('phaseStudentSave').onclick = () => save('student', $('phaseStudent').value.trim().toUpperCase(), $('phaseStudentSel').value);
     $('phaseCsv').onclick = () => S.download(`phases_${today()}.csv`, S.toCsv([['類別', '代號', '階段', '操作者', '時間'], ...data.history.map(h => [{ teacher: '教師', track: '小方語句' }[h.kind] || '學生', h.participant, (h.kind === 'track' ? TRACK[h.phase] : S.PHASE[h.phase]) || h.phase, h.actor, new Date(h.at).toISOString()])]));
+  }
+
+  // ---------- 第 46 版：學生自己的學習紀錄（開關） ----------
+  // 沒設定過時：有研究階段或做過探試的學生預設關閉，其他預設打開。研究中的學生要打開，按兩次才會改。
+  async function drawRecord(note = '') {
+    const box = $('recordSection');
+    let data; try { data = await S.api('/api/study/my-record'); } catch { box.textContent = '讀不到學習紀錄開關。'; return; }
+    const state = r => `${r.on ? '開' : '關'}${r.set ? '（已設定）' : '（預設）'}`;
+    box.innerHTML = `<h2>📒 學生看自己的學習紀錄</h2><p class="subtle">打開後，學生在學習地圖可以看到每個活動最近 5 次的提示數、一次答對步數、有沒有達到目標。研究中的學生（有研究階段或做過探試）預設關閉，維持期結束後再打開；每次切換都記進設定變更。</p>
+      <div class="study-grid"><label>學生代號<input id="recordStudent" placeholder="T01-S01" maxlength="7"></label></div><button type="button" id="recordOn">打開</button> <button type="button" id="recordOff">關閉</button>
+      ${data.rows.length ? `<div class="table-scroll"><table class="study-table"><thead><tr><th>學生</th><th>研究階段</th><th>學習紀錄</th><th>切換</th></tr></thead><tbody>${data.rows.map(r => `<tr><td>${esc(r.student)}</td><td>${esc(S.PHASE[r.phase] || (r.study ? '做過探試' : '未設定'))}</td><td>${state(r)}</td><td><button type="button" data-record="${esc(r.student)}" data-on="${r.on ? '0' : '1'}" data-study="${r.study ? '1' : '0'}">${r.on ? '關閉' : '打開'}</button></td></tr>`).join('')}</tbody></table></div>` : ''}
+      <p id="recordMsg" class="msg" role="status">${esc(note)}</p>`;
+    const armed = new Set();
+    const save = async (student, on, btn) => {
+      if (!/^T(0[1-9]|1[0-2])-S\d{2}$/.test(student)) { $('recordMsg').textContent = '代號要像 T01-S01。'; return; }
+      const row = data.rows.find(r => r.student === student), study = btn ? btn.dataset.study === '1' : !!row?.study;
+      if (on && study && !armed.has(student)) { armed.add(student); if (btn) btn.textContent = '再按一次確定打開'; $('recordMsg').textContent = `${student} 在研究中，打開等於加入新的回饋成分。確定要打開請再按一次。`; return; }
+      try { await S.api('/api/my-record', { student, on, confirm: on && study }); drawRecord(`✓ ${student} 的學習紀錄${on ? '打開' : '關閉'}了`); }
+      catch (e) { if (e.data?.error === 'in_study') { armed.add(student); $('recordMsg').textContent = `${student} 在研究中，確定要打開請再按一次「打開」。`; return; } $('recordMsg').textContent = '沒有存成功，請檢查代號。'; }
+    };
+    box.querySelectorAll('[data-record]').forEach(b => b.onclick = () => save(b.dataset.record, b.dataset.on === '1', b));
+    const typed = () => $('recordStudent').value.trim().toUpperCase();
+    $('recordOn').onclick = () => save(typed(), true);
+    $('recordOff').onclick = () => save(typed(), false);
   }
 
   // ---------- 判準（正式實驗前依前導資料校準） ----------

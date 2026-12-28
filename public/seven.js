@@ -1392,7 +1392,8 @@
       <p class="subtle" data-read data-say>柱子是每一題用了幾個提示，⭐ 是達到自己的目標。</p>
       <ol class="bars" aria-label="每一題用了幾個提示：${done.map((d, i) => `第${i + 1}題 ${d.hints ?? 0} 個${d.goalMet ? '，達到目標' : ''}`).join('；')}">${bars}</ol>
       <p data-read data-say>${msg}</p>
-      ${stamps.length ? `<p class="stamps" data-read data-say>我的章：${stamps.map(([k, n]) => `${C.badges[k][0]} ${C.badges[k][1]} × ${n}`).join('　')}</p>` : ''}</details>`;
+      ${stamps.length ? `<p class="stamps" data-read data-say>我的章：${stamps.map(([k, n]) => `${C.badges[k][0]} ${C.badges[k][1]} × ${n}`).join('　')}</p>` : ''}
+      ${window.areaResearch?.recordOn?.() ? `<p><button type="button" data-my-record="${esc(type)}">📒 看我以前的紀錄</button></p>` : ''}</details>`;
   }
 
   function reflect() {
@@ -1903,6 +1904,57 @@
     $('restDone').onclick = () => { clearInterval(openRest.timer); $('restDialog').close(); if (type) log('休息結束', { activity: step() }); };
   }
 
+  // ---------- 第 46 版：我的學習紀錄（學生自己看；老師在「現場試用紀錄 › 更多」開關） ----------
+  // 只放三樣：💡 用了幾個提示、✔ 一次就答對幾步、⭐ 有沒有達到自己的目標；只和同一個活動的上一次比，不跨活動比
+  const RECORD_NOTE = '後面的活動比較難，用比較多提示是正常的。';
+  const bulbs = h => h == null ? '' : h === 0 ? '不用提示' : h <= 5 ? '💡'.repeat(h) : `💡×${h}`;
+  const recDay = t => { const m = /^\d{4}-(\d{2})-(\d{2})/.exec(t || ''); return m ? `${+m[1]}/${+m[2]}` : ''; };
+  function recordCompare(list) {
+    const b = list.at(-1), a = list.at(-2);
+    if (a && b && a.hints != null && b.hints != null && b.hints < a.hints) return `比上次少用 ${a.hints - b.hints} 個提示！`;
+    const rate = d => d && d.steps ? (d.firstTry || 0) / d.steps : null;
+    if (a && b && rate(b) != null && rate(a) != null && rate(b) > rate(a)) return '這次一次就答對的步數變多了！';
+    if (b && b.goalMet) return '這次達到了自己定的目標！';
+    return '每一題都是練習。會用提示，也是會學習的方法。';
+  }
+  async function openRecord(act) {
+    let d = $('myRecordDlg');
+    if (!d) { d = document.createElement('dialog'); d.id = 'myRecordDlg'; d.className = 'my-record'; d.setAttribute('aria-labelledby', 'myRecordTitle'); document.body.append(d); d.addEventListener('close', () => stopRead()); }
+    const paint = html => { d.innerHTML = html; addSayButtons(d); if (window.zhuyin && reading().zhuyin) window.zhuyin.enable(d, true); if (!d.open) d.showModal(); };
+    paint('<h2 id="myRecordTitle">📒 我的學習紀錄</h2><p role="status">正在讀取……</p>');
+    log('學習紀錄', { activity: step(), action: act ? '看活動' : '打開', kind: act || '總覽' });
+    const data = await window.areaResearch?.fetchRecord?.();
+    const close = '<button type="button" class="primary" data-record-close>關閉</button>';
+    if (!data || !data.on) { paint(`<h2 id="myRecordTitle">📒 我的學習紀錄</h2><p data-read data-say>${data ? '老師還沒有打開學習紀錄。' : '現在讀不到紀錄，請稍後再試。'}</p><div class="record-actions">${close}</div>`); bindRecord(d, data); return; }
+    const acts = data.acts || {}, title = id => { const i = ACT?.info(id) || {}; return `${i.no ? i.no + ' ' : ''}${i.title || names[id] || id}`; };
+    if (act && acts[act]?.length) {
+      const list = acts[act];
+      paint(`<h2 id="myRecordTitle">📒 ${esc(title(act))}</h2>
+        <p class="subtle" data-read data-say>這是你最近 ${list.length} 次的紀錄，左邊是比較早的。</p>
+        <ol class="record-cards">${list.map((r, i) => `<li${i === list.length - 1 ? ' class="latest"' : ''}><p class="record-when">${esc(recDay(r.time))}${r.sessionNo ? `　第 ${r.sessionNo} 節` : ''}${i === list.length - 1 ? '<br>最近一次' : ''}</p>
+          <div class="record-lines" data-read data-say><p>${r.hints ? `<span aria-hidden="true">${bulbs(r.hints)}</span><br>用了 ${r.hints} 個提示` : '不用提示'}</p>
+          ${r.steps ? `<p>✔ 一次就答對 ${r.firstTry ?? 0}／${r.steps} 步</p>` : ''}
+          <p>${r.goalMet ? '⭐ 達到自己的目標' : '☆ 還在練習目標'}</p></div></li>`).join('')}</ol>
+        <p class="record-msg" data-read data-say>${esc(recordCompare(list))}</p>
+        <p class="subtle" data-read data-say>${RECORD_NOTE}</p>
+        <div class="record-actions"><button type="button" data-my-record="">← 看全部活動</button>${close}</div>`);
+      bindRecord(d, data); return;
+    }
+    const ids = Object.keys(acts).filter(id => acts[id].length);
+    const groups = [];
+    for (const id of ids) { const pk = ACT?.pkgOf?.(id), g = pk ? pk.title : ''; let x = groups.find(y => y.g === g); if (!x) groups.push(x = { g, ids: [] }); x.ids.push(id); }
+    const all = ids.flatMap(id => acts[id]), goals = all.filter(r => r.goalMet).length, fewer = ids.filter(id => { const l = acts[id]; return l.length > 1 && l.at(-1).hints != null && l.at(-2).hints != null && l.at(-1).hints < l.at(-2).hints; }).length;
+    const head = !ids.length ? '還沒有紀錄。做完一題，這裡就會出現。' : goals ? `最近你有 ${goals} 題達到自己的目標！` : fewer ? `有 ${fewer} 個活動比上次少用提示！` : '每一題都是練習。會用提示、會檢查，都是在進步。';
+    paint(`<h2 id="myRecordTitle">📒 我的學習紀錄</h2><p class="record-msg" data-read data-say>${esc(head)}</p>
+      ${groups.map(x => `${x.g ? `<h3 data-read>${esc(x.g)}</h3>` : ''}<ul class="record-list">${x.ids.map(id => { const l = acts[id], r = l.at(-1);
+        return `<li><button type="button" data-my-record="${esc(id)}"><span class="record-act" data-read>${esc(title(id))}</span><span class="record-sum">做過 ${l.length} 次　最近：<span aria-hidden="true">${bulbs(r.hints)}</span>${r.steps ? `　✔ ${r.firstTry ?? 0}／${r.steps}` : ''}${r.goalMet ? '　⭐' : ''}</span></button></li>`; }).join('')}</ul>`).join('')}
+      ${ids.length ? `<p class="subtle" data-read data-say>點一個活動，看最近 5 次。${RECORD_NOTE}</p>` : ''}
+      <div class="record-actions">${close}</div>`);
+    bindRecord(d, data);
+  }
+  function bindRecord(d) { d.querySelectorAll('[data-record-close]').forEach(b => b.onclick = () => d.close()); d.querySelector('[data-my-record], [data-record-close]')?.focus(); }
+  document.addEventListener('click', e => { const b = e.target.closest?.('[data-my-record]'); if (!b) return; e.preventDefault(); openRecord(b.dataset.myRecord || ''); });
+
   // ---------- 學習地圖（首頁） ----------
   function mapState() {
     const m = lessons.map || {}, avail = ACT ? ACT.available() : Object.keys(names).map(id => ({ id, title: names[id], unit: 'u3', no: '' }));
@@ -1936,7 +1988,8 @@
           <span class="map-stars" aria-label="完成 ${n} 題">${'⭐'.repeat(Math.min(3, n))}${'☆'.repeat(Math.max(0, 3 - n))}</span><span class="map-status">${status}</span></a>`;
       }).join('')}</div></section>`;
     }).join('');
-    shell('學習地圖', `<p data-read data-say>${m.sequential ? '照順序一個一個完成，完成後下一個就會打開。' : '選一個活動開始。完成一題會得到一顆星。'}</p>${units}
+    const rec = window.areaResearch?.recordOn?.() ? '<p class="record-entry"><button type="button" class="primary-soft" data-my-record="">📒 我的學習紀錄</button></p>' : '';
+    shell('學習地圖', `<p data-read data-say>${m.sequential ? '照順序一個一個完成，完成後下一個就會打開。' : '選一個活動開始。完成一題會得到一顆星。'}</p>${rec}${units}
       ${isTeacher ? '<p class="subtle">老師看得到全部活動；學生只看得到「教師備課」裡指派的活動。灰色是還沒指派的。</p>' : ''}`);
     document.querySelectorAll('.map-card.locked').forEach(a => a.onclick = e => { e.preventDefault(); });
   }

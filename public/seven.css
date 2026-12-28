@@ -314,3 +314,20 @@ html.contrast .glow-next { outline-color: #ff0; }
 .times-table .related, .calc-body [aria-pressed=true] { background: #ffe789; color: #172639; font-weight: bold; outline: 2px solid currentColor; outline-offset: -2px }
 html.contrast .calc-body { background: #000; color: #fff }
 html.contrast .times-table .related > * { background: #ffe600; color: #000 }
+/* 第 46 版：我的學習紀錄 */
+.record-entry{margin:8px 0 16px}
+dialog.my-record{max-width:820px;width:calc(100% - 24px);border:0;border-radius:18px;padding:22px 24px}
+.my-record h2{margin:0 0 10px}
+.my-record .record-msg{font-size:1.15em;font-weight:bold;background:#fffcf0;border:2px solid #c9a227;border-radius:12px;padding:10px 14px}
+.my-record .record-list{list-style:none;padding:0;margin:8px 0;display:grid;gap:8px}
+.my-record .record-list button{width:100%;text-align:left;display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;min-height:52px}
+.my-record .record-act{font-weight:bold}
+.my-record .record-sum{color:#40536b}
+.my-record .record-cards{list-style:none;padding:0;margin:12px 0;display:flex;gap:10px;overflow-x:auto;scroll-snap-type:x mandatory}
+.my-record .record-cards li{flex:0 0 200px;scroll-snap-align:start;border:2px solid #d6deec;border-radius:14px;padding:8px 12px;background:#fff}
+.my-record .record-cards li.latest{border-color:#2157da;background:#f3f7ff}
+.my-record .record-cards p{margin:6px 0}
+.my-record .record-lines{position:relative}
+.my-record .record-when{font-size:.9em;color:#536681;font-weight:bold}
+.my-record .record-actions{display:flex;gap:10px;flex-wrap:wrap;justify-content:flex-end;margin-top:14px}
+.my-record .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}

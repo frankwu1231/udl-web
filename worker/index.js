@@ -172,6 +172,8 @@ if(url.pathname.startsWith('/api/videos/'))return request.method==='GET'||reques
 if(url.pathname==='/api/records')return request.method==='POST'?recordsSave(request,env,who):json({error:'method'},405);
 if(url.pathname==='/api/sessions/start')return request.method==='POST'?sessionStart(request,env,who):json({error:'method'},405);
 if(url.pathname==='/api/sessions/invalidate')return request.method==='POST'?sessionInvalidate(request,env,who):json({error:'method'},405);
+if(url.pathname==='/api/my-record')return request.method==='GET'?myRecord(request,env,who):request.method==='POST'?myRecordSwitch(request,env,who):json({error:'method'},405);
+if(url.pathname==='/api/study/my-record')return request.method==='GET'?studyMyRecord(request,env,who):json({error:'method'},405);
 if(url.pathname==='/api/student-settings')return request.method==='GET'?studentSettingsGet(request,env,who):request.method==='POST'?studentSettingsSave(request,env,who):json({error:'method'},405);
 if(url.pathname==='/api/teacher/summary')return request.method==='POST'?teacherSummary(request,env,who):json({error:'method'},405);
 if(url.pathname==='/api/study/me')return request.method==='GET'?studyMe(request,env,who):json({error:'method'},405);
@@ -382,6 +384,31 @@ const isResearcher=who=>who.role==='teacher';
 const notResearcher=who=>json({error:who.role==='none'?'signin_required':'forbidden'},who.role==='none'?401:403);
 // 小老師小方的雙軌：fixed 固定語句版、ai AI 提示版。存在同一張歷程表（kind＝track），每次設定都留時間與操作者
 const TUTOR_TRACKS=['fixed','ai'];
+// 第 46 版：學生自己的學習紀錄（學習地圖「📒 我的學習紀錄」）。只回傳這位學生每個活動最近 5 次的提示數、一次答對步數、是否達到目標；
+// 老師示範、探試、作廢節次不算。開關存在 record_switch（依學生代號）；沒有設定時，有研究階段或做過探試的學生預設關閉（避免實驗中途多一個回饋成分），其他預設打開。
+const RECORD_KEEP=5;
+async function recordSwitch(env,student){const row=await env.DB.prepare('SELECT on_value AS v FROM record_switch WHERE student = ?').bind(student).first();
+const ph=await env.DB.prepare("SELECT 1 AS x FROM participant_phases WHERE kind = 'student' AND participant = ? LIMIT 1").bind(student).first(),pr=ph?null:await env.DB.prepare('SELECT 1 AS x FROM probe_runs WHERE student = ? LIMIT 1').bind(student).first(),study=!!(ph||pr);
+return row?{on:!!row.v,set:true,study}:{on:!study,set:false,study};}
+const recordNum=v=>v===''||v===null||v===undefined||!Number.isSafeInteger(Number(v))?null:Math.max(0,Number(v));
+async function myRecord(request,env,who){if(!researchRole(who))return noResearch(who);if(!env.DB)return json({error:'research_storage_unavailable'},503);const student=new URL(request.url).searchParams.get('student')||'';if(!STUDENT_CODE.test(student))return json({error:'invalid_input'},400);if(!ownsStudent(who,student))return notYours();
+try{const sw=await recordSwitch(env,student);if(!sw.on)return json({student,...sw,acts:{}});
+const {results}=await env.DB.prepare("SELECT e.session_no AS no, e.time AS time, e.data_json AS data FROM research_events e LEFT JOIN research_sessions s ON s.workspace = e.workspace AND s.student = e.student AND s.no = e.session_no WHERE e.workspace = ? AND e.student = ? AND e.sheet = '每題摘要' AND s.invalid_at IS NULL ORDER BY e.time DESC, e.received_at DESC LIMIT 800").bind(who.ws,student).all();
+const acts={};for(const r of results){let d;try{d=JSON.parse(r.data);}catch{continue;}const act=d&&d.actId;if(typeof act!=='string'||!ACT_IDS.includes(act)||d.mode==='demo'||d.mode==='probe')continue;
+const list=acts[act]||(acts[act]=[]);if(list.length>=RECORD_KEEP)continue;list.push({time:String(r.time||'').slice(0,16),sessionNo:r.no??null,hints:recordNum(d.hints),firstTry:recordNum(d.firstTry),steps:recordNum(d.steps),goalMet:d.goalMet==='是'&&d.watched!=='是'});}
+for(const list of Object.values(acts))list.reverse();return json({student,...sw,acts});}catch{return json({error:'research_storage_unavailable'},503);}}
+// 老師開關：班級代碼登入的平板不能改；學生有研究階段時要打開，必須再確認一次（confirm）。每次都記進「設定變更」
+async function myRecordSwitch(request,env,who){if(!researchRole(who))return noResearch(who);if(who.role==='student')return json({error:'teacher_required'},403);if(!sameOrigin(request))return json({error:'origin'},403);if(!env.DB)return json({error:'research_storage_unavailable'},503);
+const b=await readJson(request,512);if(!b||typeof b.student!=='string'||!STUDENT_CODE.test(b.student)||typeof b.on!=='boolean')return json({error:'invalid_input'},400);if(!ownsStudent(who,b.student))return notYours();
+const no=b.sessionNo===undefined||b.sessionNo===null?null:b.sessionNo;if(no!==null&&!whole(no,9999))return json({error:'invalid_input'},400);
+try{const was=await recordSwitch(env,b.student);if(b.on&&was.study&&b.confirm!==true)return json({error:'in_study'},409);if(was.set&&was.on===b.on)return json({ok:true,on:b.on});const now=Date.now();
+await env.DB.batch([env.DB.prepare('INSERT INTO record_switch (student,on_value,actor,at) VALUES (?,?,?,?) ON CONFLICT(student) DO UPDATE SET on_value=excluded.on_value,actor=excluded.actor,at=excluded.at').bind(b.student,b.on?1:0,who.ws,now),
+env.DB.prepare('INSERT INTO setting_changes (workspace,student,act,session_no,field,before_value,after_value,direction,reason,note,actor,at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)').bind(who.ws,b.student,'_record',no,'myRecord',JSON.stringify(was.on),JSON.stringify(b.on),'other','other',b.on?'開啟學習紀錄':'關閉學習紀錄',who.ws,now)]);
+return json({ok:true,on:b.on});}catch{return json({error:'research_storage_unavailable'},503);}}
+// 研究管理頁：有研究階段、做過探試或老師設定過開關的學生，各自目前是開還是關
+async function studyMyRecord(request,env,who){if(!isResearcher(who))return notResearcher(who);if(!env.DB)return json({error:'research_storage_unavailable'},503);
+try{const codes=new Set();for(const sql of ["SELECT DISTINCT participant AS s FROM participant_phases WHERE kind = 'student'",'SELECT DISTINCT student AS s FROM probe_runs','SELECT student AS s FROM record_switch']){const {results}=await env.DB.prepare(sql).all();for(const r of results)if(STUDENT_CODE.test(r.s||''))codes.add(r.s);}
+const rows=[];for(const s of [...codes].sort())rows.push({student:s,...await recordSwitch(env,s),phase:await currentPhase(env,'student',s)});return json({rows});}catch{return json({error:'research_storage_unavailable'},503);}}
 const PHASES={teacher:['baseline','intervention','followup'],student:['A','B','BC','maintain']};
 // 判準依計畫書；正式實驗前依前導資料校準，所以都可以在研究管理頁改
 const DEFAULT_RULES={lowAcc:60,highAcc:80,indep:80,minItems:5,upN:3,downN:2,maintainN:3,summaryChars:300,stageUp:80,stageDown:50,stageN:2,handsOnN:5,teacherWait:10,tutorChars:25,showAdvice:1};
