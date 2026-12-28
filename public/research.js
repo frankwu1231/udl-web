@@ -284,7 +284,8 @@
   function keepRecordState(out) {
     if (!out || !who || who.off) return;
     const was = who.recordOn; who.recordOn = !!out.on; who.recordStudy = !!out.study; keep(sessionStorage, WHO_KEY, who);
-    if (was !== who.recordOn) { bar(); api.changed(); }
+    if (was !== who.recordOn) bar();
+    if (!!was !== who.recordOn) api.changed();   // 學生畫面只在開關真的變了才重畫
   }
   // 學生打開紀錄時：先把還沒上傳的傳上去，再讀；還在佇列裡的每題摘要也併進來（剛做完的那一題不會漏掉）
   async function fetchRecord() {

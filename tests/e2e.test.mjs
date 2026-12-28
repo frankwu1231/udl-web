@@ -4060,11 +4060,11 @@ test('小老師雙軌：AI 提示版送出錯誤類型、第幾次和正確選�
 
 test('第 46 版：我的學習紀錄：地圖按鈕、總覽與單一活動、只和上一次比；老師開關；研究中的學生要確認才打開', { skip: skip || !distReady }, async () => {
   const p = await student('rectangle', { buddyVoice: false, __research: { url: '', key: '', teachers: 4, students: 10, server: true } }), { page } = p;
-  await pickWho(page, { teacher: 'T04', num: '09' });
+  await pickWho(page, { teacher: 'T02', num: '09' });
   await page.waitForFunction(() => window.areaResearch.recordOn());
   // 直接放兩題「每題摘要」進資料庫（第 1 次 4 個提示，第 2 次 2 個提示）
   await page.evaluate(async () => {
-    const row = (i, actId, hints, goalMet) => ({ rid: 'e2e46-' + i, sheet: '每題摘要', time: `2026-12-2${i} 10:00:00`, version: 'v40', student: 'T04-S09', sessionNo: 1, actId, mode: 'self', hints, firstTry: i, steps: 5, goalMet, watched: '否' });
+    const row = (i, actId, hints, goalMet) => ({ rid: 'e2e46-' + i, sheet: '每題摘要', time: `2026-12-2${i} 10:00:00`, version: 'v40', student: 'T02-S09', sessionNo: 1, actId, mode: 'self', hints, firstTry: i, steps: 5, goalMet, watched: '否' });
     await fetch('/api/records', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ rows: [row(1, 'rectangle', 4, '否'), row(2, 'rectangle', 2, '否'), row(3, 'square', 0, '是')] }) });
   });
   await page.goto(base + '/seven.html'); await page.waitForSelector('[data-my-record]');
@@ -4085,7 +4085,7 @@ test('第 46 版：我的學習紀錄：地圖按鈕、總覽與單一活動、�
   await page.waitForFunction(() => !document.querySelector('.record-entry'));
   assert.match(await p.text('#researchRecord'), /關/);
   // 主持人把這位學生設成研究階段後，老師要打開得先確認
-  await page.evaluate(() => fetch('/api/study/phases', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'student', participant: 'T04-S09', phase: 'B' }) }));
+  await page.evaluate(() => fetch('/api/study/phases', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'student', participant: 'T02-S09', phase: 'B' }) }));
   await page.click('#researchRecord');
   await page.waitForSelector('#researchRecordDlg[open]');
   assert.match(await p.text('#researchRecordDlg'), /研究階段/);
@@ -4102,17 +4102,17 @@ test('第 46 版：研究管理頁列出學生的學習紀錄開關；研究中�
   await setup();
   const ctx = await browser.newContext(), page = await ctx.newPage(), errors = []; page.on('pageerror', e => errors.push(e.message));
   await page.goto(base + '/study.html'); await page.waitForSelector('#recordSection h2');
-  await page.evaluate(() => fetch('/api/study/phases', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'student', participant: 'T09-S01', phase: 'A' }) }));
-  await page.reload(); await page.waitForSelector('#recordSection [data-record="T09-S01"]');
-  const row = () => page.$eval('#recordSection [data-record="T09-S01"]', b => b.closest('tr').innerText);
+  await page.evaluate(() => fetch('/api/study/phases', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'student', participant: 'T12-S19', phase: 'A' }) }));
+  await page.reload(); await page.waitForSelector('#recordSection [data-record="T12-S19"]');
+  const row = () => page.$eval('#recordSection [data-record="T12-S19"]', b => b.closest('tr').innerText);
   assert.match(await row(), /A 基線[\s\S]*關（預設）/);
-  await page.click('#recordSection [data-record="T09-S01"]');
+  await page.click('#recordSection [data-record="T12-S19"]');
   assert.match(await p2(page), /再按一次/);
-  await page.click('#recordSection [data-record="T09-S01"]');
-  await page.waitForFunction(() => /開（已設定）/.test(document.querySelector('#recordSection [data-record="T09-S01"]')?.closest('tr').innerText || ''));
+  await page.click('#recordSection [data-record="T12-S19"]');
+  await page.waitForFunction(() => /開（已設定）/.test(document.querySelector('#recordSection [data-record="T12-S19"]')?.closest('tr').innerText || ''));
   // 輸入代號也可以關
-  await page.fill('#recordStudent', 't09-s01'); await page.click('#recordOff');
-  await page.waitForFunction(() => /關（已設定）/.test(document.querySelector('#recordSection [data-record="T09-S01"]')?.closest('tr').innerText || ''));
+  await page.fill('#recordStudent', 't12-s19'); await page.click('#recordOff');
+  await page.waitForFunction(() => /關（已設定）/.test(document.querySelector('#recordSection [data-record="T12-S19"]')?.closest('tr').innerText || ''));
   assert.deepEqual(errors, []);
   await ctx.close();
 });
