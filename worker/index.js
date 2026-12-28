@@ -393,7 +393,7 @@ async function recordSwitch(env,student){const row=await env.DB.prepare('SELECT 
 const ph=await env.DB.prepare("SELECT 1 AS x FROM participant_phases WHERE kind IN ('student','track') AND participant = ? LIMIT 1").bind(student).first(),pr=ph?null:await env.DB.prepare('SELECT 1 AS x FROM probe_runs WHERE student = ? LIMIT 1').bind(student).first(),study=!!(ph||pr||registered);
 return row?{on:!!row.v,set:true,study,registered}:{on:!study,set:false,study,registered};}
 // 綁定這台平板最後成功「開始本節」的學生：學生裝置只讀得到這位學生的紀錄。
-// 班級共用登入仍可重新選別的學生開始本節；網站無法驗證操作的人是不是學生本人，要由老師管理平板與學生切換（信任模式待主持人確認）。
+// 班級共用登入仍可重新選別的學生開始本節；網站無法驗證操作的人是不是學生本人，要由老師管理平板與學生切換（主持人 2026-12-28 決定接受這個信任模式）。
 // 綁定也綁在這次的登入上：重新登入或登出後，舊的綁定就失效；結束這位學生時也會清掉。
 const recordCookieName='__Host-area_rec',recordCookieClear=`__Host-area_rec=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
 const loginKey=request=>{const part=(request.headers.get('cookie')||'').split(';').map(x=>x.trim()).find(x=>x.startsWith(testCookie+'='));return part?part.slice(testCookie.length+1):'';};
