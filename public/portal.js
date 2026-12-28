@@ -19,7 +19,7 @@
   }
   async function enterClass(code) {
     $('classButton').disabled = true; status.textContent = '正在進入……';
-    try { await post('/api/class-login', { code }); location.href = 'seven.html'; }
+    try { await post('/api/class-login', { code }); clearStudent(); location.href = 'seven.html'; }   // 第 46 版：登入成功才清（掃 QR code 重新登入同一班也要重選學生）
     catch (e) { status.textContent = e.message === 'too_many_attempts' ? '打錯太多次了，請 15 分鐘後再試，或請老師幫忙。' : e.message === 'unknown_code' || e.message === 'invalid_code' ? '找不到這個代碼，請再看一次老師給的代碼。' : '暫時進不去，請稍後再試。'; $('classCode').focus(); }
     finally { $('classButton').disabled = false; }
   }
@@ -27,7 +27,7 @@
   $('switchTest').onclick = () => { $('switchTest').hidden = true; $('teacherArea').hidden = false; $('teacherArea').open = true; $('username').focus(); };
   $('testLogin').onsubmit = async event => {
     event.preventDefault(); const password = $('password').value; $('loginButton').disabled = true; status.textContent = '正在登入……';
-    try { await post('/api/test-login', { username: $('username').value.trim(), password, teacher: $('teacherCode').value }); $('password').value = ''; await refresh(); }
+    try { await post('/api/test-login', { username: $('username').value.trim(), password, teacher: $('teacherCode').value }); clearStudent(); $('password').value = ''; await refresh(); }
     catch (error) { status.textContent = error.message === 'too_many_attempts' ? '嘗試次數過多，請 15 分鐘後再試。' : error.message === 'invalid_credentials' ? '帳號或密碼不正確。' : '登入暫時無法使用，請稍後再試。'; $('password').value = ''; }
     finally { $('loginButton').disabled = false; }
   };

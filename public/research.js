@@ -246,11 +246,12 @@
   }
   function dialog(id, html) {
     let d = $(id); if (!d) { d = document.createElement('dialog'); d.id = id; d.className = 'research-dialog'; document.body.append(d); }
-    d.innerHTML = html; if (!d.open) d.showModal(); return d;
+    delete d.dataset.busy; d.innerHTML = html; if (!d.open) d.showModal(); return d;
   }
   const pickRow = (name, items, cur) => `<div class="pick" role="radiogroup" data-pick="${name}">${items.map(([v, t]) => `<button type="button" role="radio" data-v="${esc(v)}" aria-checked="${cur === v}">${esc(t)}</button>`).join('')}</div>`;
   function bindPicks(d, state) {
     d.querySelectorAll('[data-pick]').forEach(g => g.querySelectorAll('[data-v]').forEach(b => b.onclick = () => {
+      if (d.dataset.busy) return;   // 第 46 版：開始本節處理中不能改選項
       state[g.dataset.pick] = b.dataset.v; g.querySelectorAll('[data-v]').forEach(x => x.setAttribute('aria-checked', String(x === b)));
     }));
   }
@@ -284,12 +285,15 @@
 
   // ---------- 第 46 版：學生自己的學習紀錄（學習地圖「📒 我的學習紀錄」） ----------
   // 開關依學生代號存在網站資料庫：沒設定過時，有研究階段或做過探試的學生預設關閉，其他預設打開。
+  // 第 46 版：開始本節時讀的幾個請求都有逾時，伺服器一直不回應時畫面不會卡住（逾時就和連不上一樣，用預設值或這台電腦的節次）
+  const timed = (url, opts = {}, ms = 6000) => { const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), ms); return fetch(url, { cache: 'no-store', ...opts, signal: ctl.signal }).finally(() => clearTimeout(t)); };
   async function loadRecord(student) {
     if (!serverOn()) return null;
-    try { const res = await fetch('/api/my-record?student=' + encodeURIComponent(student), { cache: 'no-store' }); const out = await res.json(); return res.ok ? out : null; } catch { return null; }
+    try { const res = await timed('/api/my-record?student=' + encodeURIComponent(student)); const out = await res.json(); return res.ok ? out : null; } catch { return null; }
   }
-  function keepRecordState(out) {
-    if (!who || who.off) return;
+  // w：發出請求時的那一位；回來時已經換人就不改（上一位晚到的回應不能動到下一位）
+  function keepRecordState(out, w = who) {
+    if (!who || who.off || w !== who) return;
     // 讀不到（例如重新登入後綁定失效、離線）：先把學生頁的入口藏起來，免得按了打不開
     if (!out) { if (who.recordOn === undefined) return; const was = who.recordOn; delete who.recordOn; keep(sessionStorage, WHO_KEY, who); bar(); if (was) api.changed(); return; }
     const was = who.recordOn; who.recordOn = !!out.on; who.recordStudy = !!out.study; keep(sessionStorage, WHO_KEY, who);
@@ -300,8 +304,9 @@
   async function fetchRecord() {
     if (!on() || !serverOn() || !who.recordOn) return null;
     await flush();
-    const out = await loadRecord(who.student); if (!out) { keepRecordState(null); return null; }
-    keepRecordState(out); if (!out.on) return out;
+    const w = who, out = await loadRecord(w.student); if (w !== who) return null;
+    if (!out) { keepRecordState(null, w); return null; }
+    keepRecordState(out, w); if (!out.on) return out;
     const acts = out.acts || {}, num = v => v === '' || v == null || !Number.isFinite(Number(v)) ? null : Math.max(0, Number(v));
     const seen = new Set(Object.values(acts).flat().map(r => r.id)), voided = new Set([...(who.invalid || []), ...(out.invalid || [])]);
     for (const r of queueOf('server')) {
@@ -349,7 +354,7 @@
   async function startSession(student, device) {
     if (unbinding) await unbinding;
     if (serverOn()) {
-      try { const res = await fetch('/api/sessions/start', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ student, device }), cache: 'no-store' }); const out = await res.json(); if (res.ok && Number.isInteger(out.no)) return out.no; if (res.status === 403) return null; } catch { /* 改用這台電腦的節次 */ }
+      try { const res = await timed('/api/sessions/start', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ student, device }) }, 8000); const out = await res.json(); if (res.ok && Number.isInteger(out.no)) return out.no; if (res.status === 403) return null; } catch { /* 改用這台電腦的節次 */ }
     }
     const all = load(localStorage, SESSIONS_KEY, {}) || {}, k = scopeKey + '|' + student;
     all[k] = (all[k] || 0) + 1; keep(localStorage, SESSIONS_KEY, all);
@@ -357,7 +362,7 @@
   }
   async function loadOverrides(student) {
     if (!serverOn()) return {};
-    try { const res = await fetch('/api/student-settings?student=' + encodeURIComponent(student), { cache: 'no-store' }); const out = await res.json(); return res.ok && out.overrides && typeof out.overrides === 'object' ? out.overrides : {}; } catch { return {}; }
+    try { const res = await timed('/api/student-settings?student=' + encodeURIComponent(student)); const out = await res.json(); return res.ok && out.overrides && typeof out.overrides === 'object' ? out.overrides : {}; } catch { return {}; }
   }
   // 老師調整這位學生的支持：要選主要理由；方向（增加／減少／進階／維持／任務負荷）由網站依規則歸類
   async function saveSettings(act, body) {
@@ -374,7 +379,7 @@
   // ---------- 第 26 版第四階段：研究階段與小老師小方的支持階段 ----------
   async function loadPhase(student) {
     if (!serverOn()) return { phase: '' };
-    try { const res = await fetch('/api/study/phase?student=' + encodeURIComponent(student), { cache: 'no-store' }); const out = await res.json(); return res.ok ? out : { phase: '' }; } catch { return { phase: '' }; }
+    try { const res = await timed('/api/study/phase?student=' + encodeURIComponent(student)); const out = await res.json(); return res.ok ? out : { phase: '' }; } catch { return { phase: '' }; }
   }
   const tutorLoading = new Set();
   async function ensureTutor(act) {
@@ -436,17 +441,23 @@
       who = { teacher: st.teacher, student, device: st.device, group: st.group, camera: st.camera === 'yes', sessionId: `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${student}-${Math.random().toString(36).slice(2, 6)}`, startedAt: Date.now(), scope: scopeKey };
       // 開始的這段時間鎖住兩個按鈕；每次等完都確認還是這一位（避免中途切換造成狀態互相蓋掉）
       const mine = who, still = () => who === mine;
-      $('researchStart').disabled = true; $('researchSkip').disabled = true;
+      const lock = busy => { if (busy) d.dataset.busy = '1'; else delete d.dataset.busy; d.querySelectorAll('#researchStart, #researchSkip, [data-pick] [data-v]').forEach(b => { b.disabled = busy; }); };
+      lock(true);
+      try {
       who.sessionNo = await startSession(student, st.device);   // 第 26 版：「開始本節」，這位學生的第幾節
       if (!still()) return;
-      if (who.sessionNo === null) { who = null; $('researchStart').disabled = false; $('researchSkip').disabled = false; $('researchWhyNot').textContent = '這個代號不是這個班級的學生，請選這位老師的代號。'; $('researchWhyNot').hidden = false; return; }
-      who.overrides = await loadOverrides(student);
+      if (who.sessionNo === null) { who = null; lock(false); $('researchWhyNot').textContent = '這個代號不是這個班級的學生，請選這位老師的代號。'; $('researchWhyNot').hidden = false; return; }
+      const ov = await loadOverrides(student); if (!still()) return; who.overrides = ov;
       const rec = await loadRecord(student); if (!still()) return; who.recordOn = !!rec?.on; who.recordStudy = !!rec?.study; if (!rec) delete who.recordOn;
       const ph = await loadPhase(student); if (!still()) return; who.phase = ph.phase || ''; who.tutorTrack = ph.tutorTrack || ''; who.teacherWait = ph.teacherWait || 10; who.adviceOff = ph.showAdvice === 0; who.tutor = {}; who.tutorDemo = {};
       keep(sessionStorage, WHO_KEY, who); keep(sessionStorage, LAST_KEY, { teacher: who.teacher, device: who.device, group: who.group });
       enqueue('場次', { kind: '開始', device: who.device, group: who.group, cameraConsent: who.camera ? '是' : '否', hasCamera: !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia), browser: navigator.userAgent.slice(0, 200), screen: `${screen.width}x${screen.height}` });
-      d.close(); lastActivity = ''; window.areaBuddy?.newStudent(); bar(); api.reset?.(); api.refresh?.(); settingsRow(); api.changed(); flush();
+      lock(false); d.close(); lastActivity = ''; window.areaBuddy?.newStudent(); bar(); api.reset?.(); api.refresh?.(); settingsRow(); api.changed(); flush();
       phaseGate(); ensureTutor(api.activity().id);
+      } catch (e) {   // 沒預料到的錯誤：放開按鈕讓老師重來
+        if (still()) { who = null; lock(false); $('researchWhyNot').textContent = '沒有開始成功，請再按一次「開始本節」。'; $('researchWhyNot').hidden = false; }
+        console.warn(e);
+      }
     };
     $('researchSkip').onclick = () => { saveNames(); who = { off: true, scope: scopeKey }; keep(sessionStorage, WHO_KEY, who); d.close(); window.areaBuddy?.newStudent(); bar(); api.changed(); };
   }
@@ -585,7 +596,7 @@
       const scope = (cfg.url || 'server') + '|' + (a.scope || '');
       if (who && who.scope !== scope) { who = null; try { sessionStorage.removeItem(WHO_KEY); } catch { /* 略過 */ } }
       scopeKey = scope;
-      if (!who) chooseWho(); else { bar(); settingsRow(); phaseGate(); ensureTutor(a.activity().id); if (serverOn()) { loadOverrides(who.student).then(o => { if (who && !who.off) { who.overrides = o; keep(sessionStorage, WHO_KEY, who); api.refresh?.(); api.changed(); } }); if (!who.off) loadRecord(who.student).then(keepRecordState); } }
+      if (!who) chooseWho(); else { bar(); settingsRow(); phaseGate(); ensureTutor(a.activity().id); if (serverOn()) { const w = who; loadOverrides(w.student).then(o => { if (who === w && !who.off) { who.overrides = o; keep(sessionStorage, WHO_KEY, who); api.refresh?.(); api.changed(); } }); if (!w.off) loadRecord(w.student).then(out => keepRecordState(out, w)); } }
       flush();
     },
     record,
