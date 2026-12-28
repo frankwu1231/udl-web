@@ -27,7 +27,7 @@ async function setup() {
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${server.address().port}`;
-  browser = await chromium.launch();
+  browser = await chromium.launch({ args: ['--mute-audio'] });   // 測試不出聲（只靜音這個瀏覽器，不動電腦音量）
   // 第 29 版：小方的第一次導覽在其他測試裡先當作看過（只有導覽的測試傳 tour: true）
   const newContext = browser.newContext.bind(browser);
   // 第 30 版：教師備課頁的「進階設定」在測試裡先打開、第一次使用說明當作看過
