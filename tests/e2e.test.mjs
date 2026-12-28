@@ -4172,6 +4172,12 @@ test('第 46 版：解除綁定或開始本節一直沒回應，下一位最多�
   assert.ok(Date.now() - t1 < 12000, '開始本節沒有卡住');
   assert.equal(await page.$eval('#researchStart', b => b.disabled), false);
   await page.unroute('**/api/sessions/start');
+  // 真的斷線（連不上）：也不用這台電腦的節次，請老師網路恢復後再按
+  await page.route('**/api/sessions/start', r => r.abort('internetdisconnected'));
+  await page.click('#researchStart');
+  await page.waitForFunction(() => /連不上網站/.test(document.getElementById('researchWhyNot')?.textContent || ''));
+  assert.equal(await page.$eval('#researchStart', b => b.disabled), false);
+  await page.unroute('**/api/sessions/start');
   await page.click('#researchStart'); await page.waitForFunction(() => !document.querySelector('#researchWho[open]'));
   assert.match(await p.text('#researchBar'), /T03-S13/);
   // 正式節次也記在這台電腦：之後連不上時接著往後編

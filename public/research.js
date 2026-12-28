@@ -285,11 +285,11 @@
 
   // ---------- 第 46 版：學生自己的學習紀錄（學習地圖「📒 我的學習紀錄」） ----------
   // 開關依學生代號存在網站資料庫：沒設定過時，有研究階段或做過探試的學生預設關閉，其他預設打開。
-  // 第 46 版：開始本節時讀的幾個請求都有逾時，伺服器一直不回應時畫面不會卡住（逾時就和連不上一樣，用預設值或這台電腦的節次）
-  // 計時包含讀完回應內容；逾時丟出 AbortError
+  // 第 46 版：開始本節時讀的幾個請求都有逾時，伺服器一直不回應時畫面不會卡住（逾時就和連不上一樣：設定用預設值；節次一定要伺服器給，拿不到就請老師重按）
+  // 計時包含讀完回應內容；逾時丟出 AbortError；內容壞掉也丟錯，交給各請求原本的錯誤處理
   const timed = async (url, opts = {}, ms = 6000) => {
     const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), ms);
-    try { const res = await fetch(url, { cache: 'no-store', ...opts, signal: ctl.signal }), out = await res.json().catch(e => { if (e?.name === 'AbortError') throw e; return {}; }); return { ok: res.ok, status: res.status, json: async () => out }; } finally { clearTimeout(t); }
+    try { const res = await fetch(url, { cache: 'no-store', ...opts, signal: ctl.signal }), out = await res.json(); return { ok: res.ok, status: res.status, json: async () => out }; } finally { clearTimeout(t); }
   };
   async function loadRecord(student) {
     if (!serverOn()) return null;
@@ -360,8 +360,9 @@
   async function startSession(student, device) {
     if (unbinding) await unbinding;
     if (serverOn()) {
-      // 逾時（伺服器可能已經建好這一節）：不改用這台電腦的節次，免得和正式節次重號；請老師再按一次（最多多一個空節次）
-      try { const res = await timed('/api/sessions/start', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ student, device }) }, 8000); const out = await res.json(); if (res.ok && Number.isInteger(out.no)) { syncLocalNo(student, out.no); return out.no; } if (res.status === 403) return null; } catch (e) { if (e?.name === 'AbortError') return 'slow'; /* 連不上：改用這台電腦的節次 */ }
+      // 用網站資料庫時，一定要拿到伺服器的正式節次才開始：逾時、連不上、回應不對都請老師再按一次（最多多一個空節次），
+      // 不改用這台電腦的節次，免得和之後的正式節次重號（兩堂課被算成同一節）
+      try { const res = await timed('/api/sessions/start', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ student, device }) }, 8000); const out = await res.json(); if (res.ok && Number.isInteger(out.no) && out.no > 0) { syncLocalNo(student, out.no); return out.no; } if (res.status === 403) return null; return 'retry'; } catch (e) { return e?.name === 'AbortError' ? 'slow' : 'retry'; }
     }
     const all = load(localStorage, SESSIONS_KEY, {}) || {}, k = scopeKey + '|' + student;
     all[k] = (all[k] || 0) + 1; keep(localStorage, SESSIONS_KEY, all);
@@ -453,7 +454,7 @@
       try {
       who.sessionNo = await startSession(student, st.device);   // 第 26 版：「開始本節」，這位學生的第幾節
       if (!still()) return;
-      if (who.sessionNo === 'slow') { who = null; lock(false); $('researchWhyNot').textContent = '網路太慢，這一節還沒開始。請再按一次「開始本節」。'; $('researchWhyNot').hidden = false; return; }
+      if (who.sessionNo === 'slow' || who.sessionNo === 'retry') { const why = who.sessionNo === 'slow' ? '網路太慢' : '連不上網站'; who = null; lock(false); $('researchWhyNot').textContent = `${why}，這一節還沒開始。請等網路恢復後再按一次「開始本節」（先用「老師自己試用」不會記錄）。`; $('researchWhyNot').hidden = false; return; }
       if (who.sessionNo === null) { who = null; lock(false); $('researchWhyNot').textContent = '這個代號不是這個班級的學生，請選這位老師的代號。'; $('researchWhyNot').hidden = false; return; }
       const ov = await loadOverrides(student); if (!still()) return; who.overrides = ov;
       const rec = await loadRecord(student); if (!still()) return; who.recordOn = !!rec?.on; who.recordStudy = !!rec?.study; if (!rec) delete who.recordOn;
