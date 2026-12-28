@@ -4180,7 +4180,7 @@ test('第 46 版：解除綁定或開始本節一直沒回應，下一位最多�
   await page.unroute('**/api/sessions/start');
   await page.click('#researchStart'); await page.waitForFunction(() => !document.querySelector('#researchWho[open]'));
   assert.match(await p.text('#researchBar'), /T03-S13/);
-  // 正式節次也記在這台電腦：之後連不上時接著往後編
+  // 正式節次也記在這台電腦
   const local = await page.evaluate(() => Object.entries(JSON.parse(localStorage.getItem('area-research-sessions-v26') || '{}')).find(([k]) => k.endsWith('|T03-S13'))?.[1]);
   assert.equal(local, await page.evaluate(() => JSON.parse(sessionStorage.getItem('area-research-who-v22')).sessionNo), '本機記下伺服器給的正式節次');
   assert.deepEqual(p.errors, []);

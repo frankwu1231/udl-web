@@ -355,7 +355,7 @@
   }
 
   // ---------- 第 26 版：節次與學生個別設定（存在網站資料庫） ----------
-  // 伺服器給的正式節次也記在這台電腦，之後連不上時從它往後編，不會從第 1 節重算
+  // 伺服器給的正式節次也記在這台電腦（只用試算表、沒有網站資料庫時，本機節次從它往後編）
   function syncLocalNo(student, no) { const all = load(localStorage, SESSIONS_KEY, {}) || {}, k = scopeKey + '|' + student; if ((all[k] || 0) < no) { all[k] = no; keep(localStorage, SESSIONS_KEY, all); } }
   async function startSession(student, device) {
     if (unbinding) await unbinding;
@@ -454,7 +454,7 @@
       try {
       who.sessionNo = await startSession(student, st.device);   // 第 26 版：「開始本節」，這位學生的第幾節
       if (!still()) return;
-      if (who.sessionNo === 'slow' || who.sessionNo === 'retry') { const why = who.sessionNo === 'slow' ? '網路太慢' : '連不上網站'; who = null; lock(false); $('researchWhyNot').textContent = `${why}，這一節還沒開始。請等網路恢復後再按一次「開始本節」（先用「老師自己試用」不會記錄）。`; $('researchWhyNot').hidden = false; return; }
+      if (who.sessionNo === 'slow' || who.sessionNo === 'retry') { const why = who.sessionNo === 'slow' ? '網路太慢' : '連不上網站'; who = null; lock(false); $('researchWhyNot').textContent = `${why}，這一節還沒開始。請等網路好了再按一次「開始本節」（先用「老師自己試用」不會記錄）。`; $('researchWhyNot').hidden = false; return; }
       if (who.sessionNo === null) { who = null; lock(false); $('researchWhyNot').textContent = '這個代號不是這個班級的學生，請選這位老師的代號。'; $('researchWhyNot').hidden = false; return; }
       const ov = await loadOverrides(student); if (!still()) return; who.overrides = ov;
       const rec = await loadRecord(student); if (!still()) return; who.recordOn = !!rec?.on; who.recordStudy = !!rec?.study; if (!rec) delete who.recordOn;
