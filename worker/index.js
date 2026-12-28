@@ -158,7 +158,7 @@ const publicAssets=new Set(['/portal.html','/portal.css','/portal.js','/shapes.c
 const studentAssets=new Set(['/content-area.js','/content-surface.js','/act-surface.js','/act-surface2.js','/act-prism.js','/content-line.js','/act-line.js','/act-line2.js','/content-factor.js','/act-factor.js','/act-factor2.js','/content-time.js','/act-time.js','/act-time2.js','/act-time3.js','/content-frac.js','/act-frac.js','/act-frac2.js','/act-frac3.js','/act-frac4.js','/act-life.js','/act-life2.js','/content-int.js','/act-int.js','/act-int2.js','/act-int3.js','/act-int4.js','/content-money.js','/act-money.js','/act-money2.js','/act-money3.js','/tutor.js','/tutor-lines.js','/tutor-hints.js','/tutor.css','/probe.html','/probe.js','/probe.css','/seven.html','/seven.js','/seven.css','/seven-geometry.js','/learning-flow.js','/lesson-content.js','/zhuyin.js','/speech.js','/hands-on.html','/hands-on.pdf','/step-demo.js','/step-demo.css','/seven-guide.html','/act-core.js','/act-unit12.js','/act-unit3.js','/act-unit45.js','/act.css','/buddy.js','/buddy.css','/research.js','/research.css','/observations.js']);
 const teacherPages=new Set(['/teacher.html','/quick-start.html','/student-card.html','/teacher.js','/teacher.css','/qrcode.js','/observations.js','/scenario.html','/scenario.js','/study.css','/study-common.js']);
 export default {async fetch(request,env){const url=new URL(request.url);if(url.pathname==='/api/test-login')return request.method==='POST'?testLogin(request,env):json({error:'method'},405);
-if(url.pathname==='/api/test-logout'){if(request.method!=='POST')return json({error:'method'},405);const origin=request.headers.get('origin');if(origin&&origin!==url.origin)return json({error:'origin'},403);const out=jsonCookie({ok:true},200,sessionCookie('',0));out.headers.append('set-cookie',recordCookieClear);return out;}
+if(url.pathname==='/api/test-logout'){if(request.method!=='POST')return json({error:'method'},405);const origin=request.headers.get('origin');if(origin&&origin!==url.origin)return json({error:'origin'},403);return jsonCookie({ok:true},200,sessionCookie('',0));}
 if(url.pathname==='/api/class-login')return request.method==='POST'?classLogin(request,env):json({error:'method'},405);
 const who=await whoAmI(request,env),role=who.role;
 if(url.pathname==='/api/ai-support')return request.method==='POST'?ai(request,env,who):json({error:'method'},405);
@@ -172,6 +172,7 @@ if(url.pathname.startsWith('/api/videos/'))return request.method==='GET'||reques
 if(url.pathname==='/api/records')return request.method==='POST'?recordsSave(request,env,who):json({error:'method'},405);
 if(url.pathname==='/api/sessions/start')return request.method==='POST'?sessionStart(request,env,who):json({error:'method'},405);
 if(url.pathname==='/api/sessions/invalidate')return request.method==='POST'?sessionInvalidate(request,env,who):json({error:'method'},405);
+// 只清掉這個瀏覽器自己的綁定 cookie，讀不到也改不了任何資料；登入過期的裝置也要能清，所以不檢查角色，只擋跨來源
 if(url.pathname==='/api/my-record/unbind')return request.method==='POST'?(sameOrigin(request)?jsonCookie({ok:true},200,recordCookieClear):json({error:'origin'},403)):json({error:'method'},405);
 if(url.pathname==='/api/my-record')return request.method==='GET'?myRecord(request,env,who):request.method==='POST'?myRecordSwitch(request,env,who):json({error:'method'},405);
 if(url.pathname==='/api/study/my-record')return request.method==='GET'?studyMyRecord(request,env,who):json({error:'method'},405);
@@ -329,7 +330,7 @@ return json({ok:true,saved:rows.map(r=>r[0])});}catch{return json({error:'resear
 async function sessionStart(request,env,who){if(!researchRole(who))return noResearch(who);if(!sameOrigin(request))return json({error:'origin'},403);if(!env.DB)return json({error:'research_storage_unavailable'},503);
 const body=await readJson(request,512),student=body?.student,device=typeof body?.device==='string'?body.device.slice(0,10):'';if(typeof student!=='string'||!STUDENT_CODE.test(student))return json({error:'invalid_input'},400);if(!ownsStudent(who,student))return notYours();
 try{for(let i=0;i<5;i++){const last=await env.DB.prepare('SELECT MAX(no) AS n FROM research_sessions WHERE workspace = ? AND student = ?').bind(who.ws,student).first(),no=(last?.n||0)+1;
-try{await env.DB.prepare('INSERT INTO research_sessions (workspace,student,no,started_at,class_code,device) VALUES (?,?,?,?,?,?)').bind(who.ws,student,no,Date.now(),who.code||'',device).run();return env.TEST_SESSION_SECRET?jsonCookie({no},200,await recordCookie(env,who.ws,student)):json({no});}catch{/* 兩台同時開始：再試下一號 */}}
+try{await env.DB.prepare('INSERT INTO research_sessions (workspace,student,no,started_at,class_code,device) VALUES (?,?,?,?,?,?)').bind(who.ws,student,no,Date.now(),who.code||'',device).run();return env.TEST_SESSION_SECRET?jsonCookie({no},200,await recordCookie(env,who.ws,student,request)):json({no});}catch{/* 兩台同時開始：再試下一號 */}}
 return json({error:'research_storage_unavailable'},503);}catch{return json({error:'research_storage_unavailable'},503);}}
 
 // 第 29 版：本節作廢。老師選原因（可補 60 字說明）；只能作廢自己學生已經開始的節次，作廢後不能復原（要復原請主持人在資料庫處理）。
@@ -388,20 +389,23 @@ const TUTOR_TRACKS=['fixed','ai'];
 // 第 46 版：學生自己的學習紀錄（學習地圖「📒 我的學習紀錄」）。只回傳這位學生每個活動最近 5 次的提示數、一次答對步數、是否達到目標（id 只用來和平板上還沒傳完的紀錄去重）；
 // 老師示範、探試、作廢節次不算。開關存在 record_switch（依學生代號）；沒有設定時，有研究階段、小方語句軌別或做過探試的學生預設關閉（避免實驗中途多一個回饋成分），其他預設打開。
 const RECORD_KEEP=5;
-async function recordSwitch(env,student){const row=await env.DB.prepare('SELECT on_value AS v, study AS st FROM record_switch WHERE student = ?').bind(student).first();
-const ph=await env.DB.prepare("SELECT 1 AS x FROM participant_phases WHERE kind IN ('student','track') AND participant = ? LIMIT 1").bind(student).first(),pr=ph?null:await env.DB.prepare('SELECT 1 AS x FROM probe_runs WHERE student = ? LIMIT 1').bind(student).first(),study=!!(ph||pr||row?.st);
-return row?{on:!!row.v,set:true,study}:{on:!study,set:false,study};}
-// 這台平板「開始本節」時綁定的學生：學生裝置只讀得到這位學生的紀錄（同班共用登入也看不到同學的）
+async function recordSwitch(env,student){const row=await env.DB.prepare('SELECT on_value AS v, study AS st FROM record_switch WHERE student = ?').bind(student).first(),registered=!!row?.st;
+const ph=await env.DB.prepare("SELECT 1 AS x FROM participant_phases WHERE kind IN ('student','track') AND participant = ? LIMIT 1").bind(student).first(),pr=ph?null:await env.DB.prepare('SELECT 1 AS x FROM probe_runs WHERE student = ? LIMIT 1').bind(student).first(),study=!!(ph||pr||registered);
+return row?{on:!!row.v,set:true,study,registered}:{on:!study,set:false,study,registered};}
+// 綁定這台平板最後成功「開始本節」的學生：學生裝置只讀得到這位學生的紀錄。
+// 班級共用登入仍可重新選別的學生開始本節；網站無法驗證操作的人是不是學生本人，要由老師管理平板與學生切換（信任模式待主持人確認）。
+// 綁定也綁在這次的登入上：重新登入或登出後，舊的綁定就失效；結束這位學生時也會清掉。
 const recordCookieName='__Host-area_rec',recordCookieClear=`__Host-area_rec=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
-async function recordCookie(env,ws,student){const exp=Date.now()+12*60*60*1000,sig=await hmac(env.TEST_SESSION_SECRET,`rec.${ws}.${student}.${exp}`);return `${recordCookieName}=${student}.${exp}.${sig}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${12*60*60}`;}
+const loginKey=request=>{const part=(request.headers.get('cookie')||'').split(';').map(x=>x.trim()).find(x=>x.startsWith(testCookie+'='));return part?part.slice(testCookie.length+1):'';};
+async function recordCookie(env,ws,student,request){const exp=Date.now()+12*60*60*1000,sig=await hmac(env.TEST_SESSION_SECRET,`rec.${ws}.${student}.${exp}.${loginKey(request)}`);return `${recordCookieName}=${student}.${exp}.${sig}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${12*60*60}`;}
 async function recordBound(request,env,ws,student){if(!env.TEST_SESSION_SECRET)return false;const part=(request.headers.get('cookie')||'').split(';').map(x=>x.trim()).find(x=>x.startsWith(recordCookieName+'='));if(!part)return false;
-const bits=part.slice(recordCookieName.length+1).split('.');if(bits.length!==3)return false;const [code,exp,sig]=bits;if(code!==student||!/^\d{1,15}$/.test(exp)||Number(exp)<=Date.now()||!sig)return false;return equalSecret(sig,await hmac(env.TEST_SESSION_SECRET,`rec.${ws}.${student}.${exp}`));}
+const bits=part.slice(recordCookieName.length+1).split('.');if(bits.length!==3)return false;const [code,exp,sig]=bits;if(code!==student||!/^\d{1,15}$/.test(exp)||Number(exp)<=Date.now()||!sig)return false;return equalSecret(sig,await hmac(env.TEST_SESSION_SECRET,`rec.${ws}.${student}.${exp}.${loginKey(request)}`));}
 const recordNum=v=>v===''||v===null||v===undefined||!Number.isSafeInteger(Number(v))?null:Math.max(0,Number(v));
 async function myRecord(request,env,who){if(!researchRole(who))return noResearch(who);if(!env.DB)return json({error:'research_storage_unavailable'},503);const student=new URL(request.url).searchParams.get('student')||'';if(!STUDENT_CODE.test(student))return json({error:'invalid_input'},400);if(!ownsStudent(who,student))return notYours();
 if(who.role!=='teacher'&&!await recordBound(request,env,who.ws,student))return json({error:'not_this_student'},403);
-try{const sw=await recordSwitch(env,student);if(!sw.on)return json({student,...sw,acts:{}});
+try{const {registered,...sw}=await recordSwitch(env,student);if(!sw.on)return json({student,...sw,acts:{}});
 // 每個活動各取最近 5 筆（先排除示範、探試、作廢節次再分組，舊活動不會被別的活動擠掉）
-const {results}=await env.DB.prepare("SELECT rid, act, no, time, data FROM (SELECT e.rid AS rid, json_extract(e.data_json,'$.actId') AS act, e.session_no AS no, e.time AS time, e.data_json AS data, ROW_NUMBER() OVER (PARTITION BY json_extract(e.data_json,'$.actId') ORDER BY e.time DESC, e.received_at DESC) AS rn FROM research_events e LEFT JOIN research_sessions s ON s.workspace = e.workspace AND s.student = e.student AND s.no = e.session_no WHERE e.workspace = ? AND e.student = ? AND e.sheet = '每題摘要' AND s.invalid_at IS NULL AND COALESCE(json_extract(e.data_json,'$.mode'),'') NOT IN ('demo','probe')) WHERE rn <= ? ORDER BY act, time DESC").bind(who.ws,student,RECORD_KEEP).all();
+const {results}=await env.DB.prepare("SELECT rid, act, no, time, data FROM (SELECT e.rid AS rid, json_extract(e.data_json,'$.actId') AS act, e.session_no AS no, e.time AS time, e.data_json AS data, ROW_NUMBER() OVER (PARTITION BY json_extract(e.data_json,'$.actId') ORDER BY e.time DESC, e.received_at DESC, e.rid DESC) AS rn FROM research_events e LEFT JOIN research_sessions s ON s.workspace = e.workspace AND s.student = e.student AND s.no = e.session_no WHERE e.workspace = ? AND e.student = ? AND e.sheet = '每題摘要' AND s.invalid_at IS NULL AND COALESCE(json_extract(e.data_json,'$.mode'),'') NOT IN ('demo','probe')) WHERE rn <= ? ORDER BY act, rn").bind(who.ws,student,RECORD_KEEP).all();
 const acts={};for(const r of results){let d;try{d=JSON.parse(r.data);}catch{continue;}const act=r.act;if(typeof act!=='string'||!ACT_IDS.includes(act))continue;
 (acts[act]=acts[act]||[]).push({id:r.rid,time:String(r.time||'').slice(0,19),sessionNo:r.no??null,hints:recordNum(d.hints),firstTry:recordNum(d.firstTry),steps:recordNum(d.steps),goalMet:d.goalMet==='是'&&d.watched!=='是'});}
 for(const list of Object.values(acts))list.reverse();const {results:bad}=await env.DB.prepare('SELECT no FROM research_sessions WHERE workspace = ? AND student = ? AND invalid_at IS NOT NULL').bind(who.ws,student).all();return json({student,...sw,acts,invalid:bad.map(r=>r.no)});}catch{return json({error:'research_storage_unavailable'},503);}}
@@ -410,7 +414,7 @@ async function myRecordSwitch(request,env,who){if(!researchRole(who))return noRe
 const b=await readJson(request,512);if(!b||typeof b.student!=='string'||!STUDENT_CODE.test(b.student)||typeof b.on!=='boolean')return json({error:'invalid_input'},400);if(!ownsStudent(who,b.student))return notYours();
 if(b.study!==undefined&&(b.study!==true||!isResearcher(who)||b.on))return json({error:'invalid_input'},400);   // 只有主持人能登記研究受試者，登記時一併關閉
 const no=b.sessionNo===undefined||b.sessionNo===null?null:b.sessionNo;if(no!==null&&!whole(no,9999))return json({error:'invalid_input'},400);
-try{const was=await recordSwitch(env,b.student);if(b.on&&was.study&&b.confirm!==true)return json({error:'in_study'},409);const mark=b.study===true;if(was.set&&was.on===b.on&&(!mark||was.study))return json({ok:true,on:b.on});const now=Date.now();
+try{const was=await recordSwitch(env,b.student);if(b.on&&was.study&&b.confirm!==true)return json({error:'in_study'},409);const mark=b.study===true;if(was.set&&was.on===b.on&&(!mark||was.registered))return json({ok:true,on:b.on});const now=Date.now();
 await env.DB.batch([env.DB.prepare('INSERT INTO record_switch (student,on_value,study,actor,at) VALUES (?,?,?,?,?) ON CONFLICT(student) DO UPDATE SET on_value=excluded.on_value,study=MAX(record_switch.study,excluded.study),actor=excluded.actor,at=excluded.at').bind(b.student,b.on?1:0,mark?1:0,who.ws,now),
 env.DB.prepare('INSERT INTO setting_changes (workspace,student,act,session_no,field,before_value,after_value,direction,reason,note,actor,at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)').bind(who.ws,b.student,'_record',no,'myRecord',JSON.stringify(was.on),JSON.stringify(b.on),'other','other',b.on?'開啟學習紀錄':mark?'登記研究受試者並關閉學習紀錄':'關閉學習紀錄',who.ws,now)]);
 return json({ok:true,on:b.on});}catch{return json({error:'research_storage_unavailable'},503);}}

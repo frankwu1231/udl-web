@@ -4124,6 +4124,8 @@ test('第 46 版：研究管理頁列出學生的學習紀錄開關；研究中�
   // 登記過的受試者要打開，也要按兩次
   await page.click('#recordSection [data-record="T12-S16"]');
   assert.match(await p2(page), /再按一次/);
+  await page.click('#recordSection [data-record="T12-S16"]');
+  await page.waitForFunction(() => /開（已設定）/.test(document.querySelector('#recordSection [data-record="T12-S16"]')?.closest('tr').innerText || ''));
   // 剛在上面設了研究階段、沒有重新整理：按兩次「打開」就能打開
   await page.fill('#phaseStudent', 'T12-S17'); await page.selectOption('#phaseStudentSel', 'A'); await page.click('#phaseStudentSave');
   await page.waitForFunction(() => /T12-S17 切換到/.test(document.querySelector('#phaseMsg')?.innerText || ''));

@@ -311,6 +311,13 @@
     for (const k of Object.keys(acts)) acts[k] = acts[k].map((r, i) => [r, i]).sort(([a, i], [b, j]) => a.time < b.time ? -1 : a.time > b.time ? 1 : i - j).map(([r]) => r).slice(-5);   // 用到秒的時間排序；同一秒照原本順序
     const { invalid, ...rest } = out; return { ...rest, acts };
   }
+  // 解除綁定：失敗就再試（最多 3 次）；下一位「開始本節」前先等它完成，避免晚回來的解除清掉下一位的綁定
+  let unbinding = null;
+  function unbindRecord() {
+    const once = async () => { try { const res = await fetch('/api/my-record/unbind', { method: 'POST', cache: 'no-store' }); return res.ok; } catch { return false; } };
+    unbinding = (async () => { for (let i = 0; i < 3; i++) { if (await once()) return true; await new Promise(r => setTimeout(r, 800)); } toast('沒有解除上一位學生的學習紀錄連結；下一位開始本節時會自動換掉。'); return false; })().finally(() => { unbinding = null; });
+    return unbinding;
+  }
   async function recordSwitch(turnOn, confirmed = false) {
     if (turnOn && who.recordStudy && !confirmed) {
       const d = dialog('researchRecordDlg', `<h2>📒 打開「${esc(who.student)}」的學習紀錄？</h2>
@@ -334,6 +341,7 @@
 
   // ---------- 第 26 版：節次與學生個別設定（存在網站資料庫） ----------
   async function startSession(student, device) {
+    if (unbinding) await unbinding;
     if (serverOn()) {
       try { const res = await fetch('/api/sessions/start', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ student, device }), cache: 'no-store' }); const out = await res.json(); if (res.ok && Number.isInteger(out.no)) return out.no; if (res.status === 403) return null; } catch { /* 改用這台電腦的節次 */ }
     }
@@ -507,7 +515,7 @@
     if (!on()) return;
     enqueue('場次', { kind: '結束', minutes: Math.round((Date.now() - who.startedAt) / 60000) }); flush();
     who = null; doneActs.clear(); try { sessionStorage.removeItem(WHO_KEY); } catch { /* 略過 */ }
-    if (serverOn()) fetch('/api/my-record/unbind', { method: 'POST', cache: 'no-store' }).catch(() => {});   // 第 46 版：這位學生結束了，平板不再讀得到他的學習紀錄
+    if (serverOn()) unbindRecord();   // 第 46 版：這位學生結束了，解除平板和他的學習紀錄綁定（下一位開始本節前會等它完成）
     window.areaBuddy?.newStudent(); bar(); api.changed();
   }
   // 換學生前：學生回答 3 題（可以跳過），上傳後讓老師選下一位；then：之後要做的事（預設是選下一位）
