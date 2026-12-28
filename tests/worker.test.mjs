@@ -934,6 +934,12 @@ test('第 46 版：學生自己的學習紀錄（最近 5 次、不算示範與�
   const many=Array.from({length:30},(_,i)=>({...sum(1),rid:'myrec-m'+String(i).padStart(2,'0'),actId:'triangle',time:`2026-12-23 11:${String(i).padStart(2,'0')}:00`,sessionNo:1}));
   assert.equal((await call('/api/records',{method:'POST',cookie:sc,body:{rows:many}})).status,200);
   const after2=(await call('/api/my-record?student=T11-S41',{cookie:rec['T11-S41']})).data.acts;
+  // 超過 800 筆別的活動，舊活動的紀錄還在
+  const flood=Array.from({length:840},(_,i)=>({...sum(1),rid:'myrec-f'+String(i).padStart(3,'0'),actId:'parallelogram',time:`2026-12-24 ${String(10+Math.floor(i/60)).padStart(2,'0')}:${String(i%60).padStart(2,'0')}:00`,sessionNo:1}));
+  for(let i=0;i<flood.length;i+=40)assert.equal((await call('/api/records',{method:'POST',cookie:sc,body:{rows:flood.slice(i,i+40)}})).status,200);
+  const after3=(await call('/api/my-record?student=T11-S41',{cookie:rec['T11-S41']})).data.acts;
+  assert.equal(after3.parallelogram.length,5);assert.equal(after3.rectangle.length,4);assert.equal(after3.triangle.length,5);
+  assert.equal(after3.rectangle[0].time,'2026-12-21 10:01:00','時間保留到秒');
   assert.equal(after2.triangle.length,5);assert.equal(after2.rectangle.length,4);assert.equal(after2.square,undefined,'作廢那一節的題目不算');
   // 只設了小方語句軌別的學生也算研究中
   assert.equal((await call('/api/study/phases',{method:'POST',user:owner,body:{kind:'track',participant:'T11-S43',phase:'fixed'}})).status,200);
@@ -943,6 +949,11 @@ test('第 46 版：學生自己的學習紀錄（最近 5 次、不算示範與�
   assert.equal((await call('/api/my-record?student=T11-S41',{cookie:sc})).data.error,'not_this_student');
   assert.equal((await call('/api/my-record?student=T11-S42',{cookie:rec['T11-S41']})).data.error,'not_this_student','讀不到同學的');
   assert.equal((await call('/api/my-record?student=T11-S41',{cookie:sc+'; __Host-area_rec=T11-S41.99999999999999.forged'})).status,403,'偽造的綁定沒有用');
+  assert.equal((await call('/api/my-record?student=T11-S41',{cookie:rec['T11-S41']+'.extra'})).status,403,'格式不對的綁定沒有用');
+  // 結束這位學生：清掉綁定
+  const unbind=await call('/api/my-record/unbind',{method:'POST',cookie:rec['T11-S41'],body:{}});
+  assert.equal(unbind.status,200);assert.match(unbind.headers.get('set-cookie'),/__Host-area_rec=;.*Max-Age=0/);
+  assert.match((await call('/api/test-logout',{method:'POST',cookie:t11,body:{}})).headers.get('set-cookie'),/__Host-area_rec=;/,'登出也清掉綁定');
   assert.equal((await call('/api/my-record?student=T11-S41')).status,401);
   // 有研究階段：預設關閉；打開要老師再確認一次；班級代碼的平板不能改
   assert.equal((await call('/api/study/phases',{method:'POST',user:owner,body:{kind:'student',participant:'T11-S42',phase:'B'}})).status,200);
@@ -965,4 +976,9 @@ test('第 46 版：學生自己的學習紀錄（最近 5 次、不算示範與�
   assert.deepEqual(st.find(r=>r.student==='T11-S42'),{student:'T11-S42',on:true,set:true,study:true,phase:'B'});
   assert.deepEqual(st.find(r=>r.student==='T11-S41'),{student:'T11-S41',on:false,set:true,study:false,phase:''});
   assert.equal((await call('/api/study/my-record',{cookie:t11})).status,403);
+  // 主持人登記研究受試者（例如只做紙本探測）：關閉，之後打開也要確認；參與教師不能登記
+  assert.equal((await call('/api/my-record',{method:'POST',cookie:t11,body:{student:'T11-S44',on:false,study:true}})).status,400);
+  assert.equal((await call('/api/my-record',{method:'POST',user:owner,body:{student:'T11-S44',on:false,study:true}})).status,200);
+  assert.equal((await call('/api/my-record',{method:'POST',user:owner,body:{student:'T11-S44',on:true}})).data.error,'in_study');
+  assert.deepEqual((await call('/api/study/my-record',{user:owner})).data.rows.find(r=>r.student==='T11-S44'),{student:'T11-S44',on:false,set:true,study:true,phase:''});
 });

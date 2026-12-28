@@ -21,7 +21,7 @@
 ## 改到的地方
 
 - `drizzle/0011_my_record.sql`：新資料表 `record_switch`。
-- `worker/index.js`：`GET/POST /api/my-record`、`GET /api/study/my-record`。讀既有的 `research_events`（sheet=每題摘要），只回傳 time、sessionNo、hints、firstTry、steps、goalMet。
+- `worker/index.js`：`GET/POST /api/my-record`、`GET /api/study/my-record`。讀既有的 `research_events`（sheet=每題摘要），只回傳 id（rid，用來去重）、time（到秒）、sessionNo、hints、firstTry、steps、goalMet，外層另有 invalid（作廢節次）。
 - `public/research.js`：讀開關、`fetchRecord()`（先上傳，再把佇列中還沒上傳的每題摘要併進來）、現場試用紀錄「更多」裡的「📒 學生看學習紀錄：開／關」與確認對話框。
 - `public/seven.js`、`seven.css`：地圖按鈕、總覽、單一活動卡片、題末連結。朗讀與注音沿用學生目前的設定。
 - `public/study.js`、`study.html`：研究管理頁「📒 學習紀錄」區塊（列表、輸入代號開關、研究中的學生按兩次才打開）。
@@ -47,3 +47,13 @@
 - L2：空白、讀不到、未開啟的畫面也有固定提醒句。
 - L3：改用 `ROW_NUMBER() OVER (PARTITION BY actId)` 每個活動各取最近 5 筆，先排除示範、探試、作廢節次再分組。
 - 單一活動頁超過 2 張卡片時，加一句「卡片可以左右滑動。」
+
+## 第 3 輪（依第 2 輪回報修正）
+
+- H2／N1：**尚待主持人決定。** 「開始本節」是老師在學生平板上選代號的動作，所以綁定只能證明「這台平板最後開始的是哪位學生」，不能證明拿平板的人是學生本人。是否接受「老師全程管理平板」的信任模式，或要加切換學生的授權，由主持人決定。
+- N2：結束這位學生（換學生、這節課結束）時呼叫 `POST /api/my-record/unbind` 清掉綁定；`/api/test-logout` 也一併清掉。
+- N3：時間保留到秒（`YYYY-MM-DD HH:MM:SS`），顯示時只取日期；同一秒照原本順序。
+- H1／N4：`record_switch` 新增 `study` 欄位。研究管理頁「登記研究受試者」（只有主持人能用）會登記並關閉；登記過的學生要打開也要再確認。
+- N5：只有小方語句軌別或登記過的學生顯示「研究中，尚未設定階段」。
+- 綁定 cookie：用 `equalSecret()` 比較簽章；必須剛好三段、到期時間是數字，`<=` 現在時間就算過期。
+- 新增超過 800 筆其他活動紀錄的回歸測試。

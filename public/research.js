@@ -306,9 +306,9 @@
       // 已經在伺服器的（同一個 rid）、作廢節次的、示範與探試都不併進來
       if (r.sheet !== '每題摘要' || r.student !== who.student || !r.actId || r.mode === 'demo' || r.mode === 'probe' || seen.has(r.rid) || voided.has(r.sessionNo)) continue;
       seen.add(r.rid);
-      (acts[r.actId] = acts[r.actId] || []).push({ id: r.rid, time: String(r.time || '').slice(0, 16), sessionNo: r.sessionNo || null, hints: num(r.hints), firstTry: num(r.firstTry), steps: num(r.steps), goalMet: r.goalMet === '是' && r.watched !== '是' });
+      (acts[r.actId] = acts[r.actId] || []).push({ id: r.rid, time: String(r.time || '').slice(0, 19), sessionNo: r.sessionNo || null, hints: num(r.hints), firstTry: num(r.firstTry), steps: num(r.steps), goalMet: r.goalMet === '是' && r.watched !== '是' });
     }
-    for (const k of Object.keys(acts)) acts[k] = acts[k].sort((a, b) => a.time < b.time ? -1 : a.time > b.time ? 1 : 0).slice(-5);
+    for (const k of Object.keys(acts)) acts[k] = acts[k].map((r, i) => [r, i]).sort(([a, i], [b, j]) => a.time < b.time ? -1 : a.time > b.time ? 1 : i - j).map(([r]) => r).slice(-5);   // 用到秒的時間排序；同一秒照原本順序
     const { invalid, ...rest } = out; return { ...rest, acts };
   }
   async function recordSwitch(turnOn, confirmed = false) {
@@ -507,6 +507,7 @@
     if (!on()) return;
     enqueue('場次', { kind: '結束', minutes: Math.round((Date.now() - who.startedAt) / 60000) }); flush();
     who = null; doneActs.clear(); try { sessionStorage.removeItem(WHO_KEY); } catch { /* 略過 */ }
+    if (serverOn()) fetch('/api/my-record/unbind', { method: 'POST', cache: 'no-store' }).catch(() => {});   // 第 46 版：這位學生結束了，平板不再讀得到他的學習紀錄
     window.areaBuddy?.newStudent(); bar(); api.changed();
   }
   // 換學生前：學生回答 3 題（可以跳過），上傳後讓老師選下一位；then：之後要做的事（預設是選下一位）

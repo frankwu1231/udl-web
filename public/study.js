@@ -51,8 +51,8 @@
     const state = r => `${r.on ? '開' : '關'}${r.set ? '（已設定）' : '（預設）'}`;
     box.innerHTML = `<h2>📒 學生看自己的學習紀錄</h2><p class="subtle">打開後，學生在學習地圖可以看到每個活動最近 5 次的提示數、一次答對步數、有沒有達到目標。研究中的學生（有研究階段或做過探試）預設關閉，維持期結束後再打開；每次切換都記進設定變更。</p>
       <div class="study-grid"><label>學生代號<input id="recordStudent" placeholder="T01-S01" maxlength="7"></label></div><button type="button" id="recordOn">打開</button> <button type="button" id="recordOff">關閉</button>
-      <h3>一次關閉多位（例如只做紙本探測、網站還沒設研究階段的受試者）</h3><label>每行一個代號<textarea id="recordBulk" rows="4" placeholder="T01-S01&#10;T01-S02"></textarea></label><button type="button" id="recordBulkOff">全部關閉</button>
-      ${data.rows.length ? `<div class="table-scroll"><table class="study-table"><thead><tr><th>學生</th><th>研究階段</th><th>學習紀錄</th><th>切換</th></tr></thead><tbody>${data.rows.map(r => `<tr><td>${esc(r.student)}</td><td>${esc(S.PHASE[r.phase] || (r.study ? '做過探試' : '未設定'))}</td><td>${state(r)}</td><td><button type="button" data-record="${esc(r.student)}" data-on="${r.on ? '0' : '1'}" data-study="${r.study ? '1' : '0'}">${r.on ? '關閉' : '打開'}</button></td></tr>`).join('')}</tbody></table></div>` : ''}
+      <h3>登記研究受試者（例如只做紙本探測、網站還沒設研究階段的）</h3><p class="subtle">登記後學習紀錄關閉；之後要打開，也要再確認一次。</p><label>每行一個代號<textarea id="recordBulk" rows="4" placeholder="T01-S01&#10;T01-S02"></textarea></label><button type="button" id="recordBulkOff">登記並關閉</button>
+      ${data.rows.length ? `<div class="table-scroll"><table class="study-table"><thead><tr><th>學生</th><th>研究階段</th><th>學習紀錄</th><th>切換</th></tr></thead><tbody>${data.rows.map(r => `<tr><td>${esc(r.student)}</td><td>${esc(S.PHASE[r.phase] || (r.study ? '研究中，尚未設定階段' : '未設定'))}</td><td>${state(r)}</td><td><button type="button" data-record="${esc(r.student)}" data-on="${r.on ? '0' : '1'}" data-study="${r.study ? '1' : '0'}">${r.on ? '關閉' : '打開'}</button></td></tr>`).join('')}</tbody></table></div>` : ''}
       <p id="recordMsg" class="msg" role="status">${esc(note)}</p>`;
     const armed = new Set(), inStudy = new Set();
     const save = async (student, on, btn) => {
@@ -70,8 +70,8 @@
       const codes = [...new Set($('recordBulk').value.split(/[\s,，、]+/).map(x => x.trim().toUpperCase()).filter(Boolean))], bad = codes.filter(c => !/^T(0[1-9]|1[0-2])-S\d{2}$/.test(c));
       if (!codes.length || bad.length) { $('recordMsg').textContent = bad.length ? '這些代號格式不對：' + bad.join('、') : '請先輸入代號。'; return; }
       const failed = [];
-      for (const c of codes) { try { await S.api('/api/my-record', { student: c, on: false }); } catch { failed.push(c); } }
-      drawRecord(failed.length ? `沒有關成功：${failed.join('、')}` : `✓ 已關閉 ${codes.length} 位學生的學習紀錄`);
+      for (const c of codes) { try { await S.api('/api/my-record', { student: c, on: false, study: true }); } catch { failed.push(c); } }
+      drawRecord(failed.length ? `沒有登記成功：${failed.join('、')}` : `✓ 已登記 ${codes.length} 位研究受試者，學習紀錄關閉`);
     };
   }
 
