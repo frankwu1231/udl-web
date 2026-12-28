@@ -112,5 +112,6 @@
     });
     observer.observe(root, { childList: true, subtree: true, characterData: true });
   }
-  window.zhuyin = { enable, readings, has: ch => !!D[ch], reading: ch => D[ch] || '' };
+  // 第 46 版：#app 以外另外打開的框（例如學習紀錄對話框）直接標一次注音
+  window.zhuyin = { enable, annotate: root => { if (root) annotate(root); }, readings, has: ch => !!D[ch], reading: ch => D[ch] || '' };
 })();

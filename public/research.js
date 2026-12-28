@@ -118,7 +118,13 @@
     }
     paintCount(problem || undefined);
   }
+  // 第 46 版：正在上傳時，等這一次傳完再回來（學習紀錄要先確定剛做完的題目上傳了沒）
+  let flushing = null;
   async function flush(keepalive = false) {
+    if (sending) return flushing;
+    flushing = flushOnce(keepalive); return flushing;
+  }
+  async function flushOnce(keepalive) {
     if (!cfg || sending || !queue().length) return;
     if (!navigator.onLine) { paintCount('離線，連上網路後會補傳'); return; }
     sending = true;
@@ -270,6 +276,7 @@
       if (err === 'teacher_required') { msg.textContent = '用班級代碼登入的平板不能作廢，請用教師代號登入，或到教師備課頁處理。'; return; }
       if (err === 'already_invalid') { msg.textContent = '這一節已經作廢過了。'; return; }
       if (!res.ok) { msg.textContent = '沒有作廢成功，請稍後再試。'; return; }
+      who.invalid = [...new Set([...(who.invalid || []), no])]; keep(sessionStorage, WHO_KEY, who);   // 第 46 版：學習紀錄不算這一節
       api.log('本節作廢', { reason: st.reason, note: INVALID_REASONS.find(x => x[0] === st.reason)[1], by: '老師' });
       d.close(); toast(`已把第 ${no} 節作廢。`);
     };
@@ -294,12 +301,15 @@
     const out = await loadRecord(who.student); if (!out) return null;
     keepRecordState(out); if (!out.on) return out;
     const acts = out.acts || {}, num = v => v === '' || v == null || !Number.isFinite(Number(v)) ? null : Math.max(0, Number(v));
+    const seen = new Set(Object.values(acts).flat().map(r => r.id)), voided = new Set([...(who.invalid || []), ...(out.invalid || [])]);
     for (const r of queueOf('server')) {
-      if (r.sheet !== '每題摘要' || r.student !== who.student || !r.actId || r.mode === 'demo' || r.mode === 'probe') continue;
-      (acts[r.actId] = acts[r.actId] || []).push({ time: String(r.time || '').slice(0, 16), sessionNo: r.sessionNo || null, hints: num(r.hints), firstTry: num(r.firstTry), steps: num(r.steps), goalMet: r.goalMet === '是' && r.watched !== '是' });
+      // 已經在伺服器的（同一個 rid）、作廢節次的、示範與探試都不併進來
+      if (r.sheet !== '每題摘要' || r.student !== who.student || !r.actId || r.mode === 'demo' || r.mode === 'probe' || seen.has(r.rid) || voided.has(r.sessionNo)) continue;
+      seen.add(r.rid);
+      (acts[r.actId] = acts[r.actId] || []).push({ id: r.rid, time: String(r.time || '').slice(0, 16), sessionNo: r.sessionNo || null, hints: num(r.hints), firstTry: num(r.firstTry), steps: num(r.steps), goalMet: r.goalMet === '是' && r.watched !== '是' });
     }
-    for (const k of Object.keys(acts)) acts[k] = acts[k].slice(-5);
-    return { ...out, acts };
+    for (const k of Object.keys(acts)) acts[k] = acts[k].sort((a, b) => a.time < b.time ? -1 : a.time > b.time ? 1 : 0).slice(-5);
+    const { invalid, ...rest } = out; return { ...rest, acts };
   }
   async function recordSwitch(turnOn, confirmed = false) {
     if (turnOn && who.recordStudy && !confirmed) {

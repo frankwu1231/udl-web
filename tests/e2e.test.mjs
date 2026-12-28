@@ -4080,6 +4080,10 @@ test('第 46 版：我的學習紀錄：地圖按鈕、總覽與單一活動、�
   assert.match(await p.text('#myRecordDlg .record-cards li.latest'), /一次就答對 2／5 步/);
   await page.click('#myRecordDlg [data-record-close]');
   assert.equal(await page.$eval('#myRecordDlg', d => d.open), false);
+  // 注音打開時，對話框也有注音（對話框在 #app 外面）
+  await page.click('#aidZhuyin'); await page.click('.record-entry [data-my-record]'); await page.waitForSelector('#myRecordDlg .record-list');
+  assert.ok(await page.$('#myRecordDlg ruby.zy'), '對話框有注音');
+  await page.keyboard.press('Escape'); await page.click('#aidZhuyin');
   // 老師關掉：地圖上的按鈕不見了；學生打不開
   await page.click('#researchRecord');
   await page.waitForFunction(() => !document.querySelector('.record-entry'));
@@ -4113,6 +4117,17 @@ test('第 46 版：研究管理頁列出學生的學習紀錄開關；研究中�
   // 輸入代號也可以關
   await page.fill('#recordStudent', 't12-s19'); await page.click('#recordOff');
   await page.waitForFunction(() => /關（已設定）/.test(document.querySelector('#recordSection [data-record="T12-S19"]')?.closest('tr').innerText || ''));
+  // 一次關閉多位（只做紙本探測的受試者）
+  await page.fill('#recordBulk', 'T12-S18\nt12-s16'); await page.click('#recordBulkOff');
+  await page.waitForFunction(() => /已關閉 2 位/.test(document.querySelector('#recordMsg')?.innerText || ''));
+  assert.match(await page.$eval('#recordSection [data-record="T12-S16"]', b => b.closest('tr').innerText), /關（已設定）/);
+  // 剛在上面設了研究階段、沒有重新整理：按兩次「打開」就能打開
+  await page.fill('#phaseStudent', 'T12-S17'); await page.selectOption('#phaseStudentSel', 'A'); await page.click('#phaseStudentSave');
+  await page.waitForFunction(() => /T12-S17 切換到/.test(document.querySelector('#phaseMsg')?.innerText || ''));
+  await page.fill('#recordStudent', 'T12-S17'); await page.click('#recordOn');
+  await page.waitForFunction(() => /再按一次/.test(document.querySelector('#recordMsg')?.innerText || ''));
+  await page.click('#recordOn');
+  await page.waitForFunction(() => /開（已設定）/.test(document.querySelector('#recordSection [data-record="T12-S17"]')?.closest('tr').innerText || ''));
   assert.deepEqual(errors, []);
   await ctx.close();
 });

@@ -1917,15 +1917,24 @@
     if (b && b.goalMet) return '這次達到了自己定的目標！';
     return '每一題都是練習。會用提示，也是會學習的方法。';
   }
+  let recordTurn = 0;   // 讀取中關掉對話框（Esc 或「關閉」）：資料回來也不再打開
   async function openRecord(act) {
     let d = $('myRecordDlg');
-    if (!d) { d = document.createElement('dialog'); d.id = 'myRecordDlg'; d.className = 'my-record'; d.setAttribute('aria-labelledby', 'myRecordTitle'); document.body.append(d); d.addEventListener('close', () => stopRead()); }
-    const paint = html => { d.innerHTML = html; addSayButtons(d); if (window.zhuyin && reading().zhuyin) window.zhuyin.enable(d, true); if (!d.open) d.showModal(); };
-    paint('<h2 id="myRecordTitle">📒 我的學習紀錄</h2><p role="status">正在讀取……</p>');
+    if (!d) { d = document.createElement('dialog'); d.id = 'myRecordDlg'; d.className = 'my-record'; d.setAttribute('aria-labelledby', 'myRecordTitle'); document.body.append(d); d.addEventListener('close', () => { recordTurn++; stopRead(); }); }
+    const turn = ++recordTurn;
+    const paint = html => {
+      if (turn !== recordTurn) return false;
+      d.innerHTML = html; addSayButtons(d);
+      if (window.zhuyin && reading().zhuyin) (window.zhuyin.annotate || window.zhuyin.enable)(d, true);   // 對話框在 #app 外面，另外標注音
+      if (!d.open) d.showModal(); return true;
+    };
+    const close = '<button type="button" class="primary" data-record-close>關閉</button>';
+    paint(`<h2 id="myRecordTitle">📒 我的學習紀錄</h2><p role="status">正在讀取……</p><div class="record-actions">${close}</div>`); bindRecord(d);
     log('學習紀錄', { activity: step(), action: act ? '看活動' : '打開', kind: act || '總覽' });
     const data = await window.areaResearch?.fetchRecord?.();
-    const close = '<button type="button" class="primary" data-record-close>關閉</button>';
-    if (!data || !data.on) { paint(`<h2 id="myRecordTitle">📒 我的學習紀錄</h2><p data-read data-say>${data ? '老師還沒有打開學習紀錄。' : '現在讀不到紀錄，請稍後再試。'}</p><div class="record-actions">${close}</div>`); bindRecord(d, data); return; }
+    if (turn !== recordTurn) return;
+    const note = `<p class="subtle" data-read data-say>${RECORD_NOTE}</p>`;
+    if (!data || !data.on) { paint(`<h2 id="myRecordTitle">📒 我的學習紀錄</h2><p data-read data-say>${data ? '老師還沒有打開學習紀錄。' : '現在讀不到紀錄，請稍後再試。'}</p>${note}<div class="record-actions">${close}</div>`); bindRecord(d); return; }
     const acts = data.acts || {}, title = id => { const i = ACT?.info(id) || {}; return `${i.no ? i.no + ' ' : ''}${i.title || names[id] || id}`; };
     if (act && acts[act]?.length) {
       const list = acts[act];
@@ -1936,9 +1945,9 @@
           ${r.steps ? `<p>✔ 一次就答對 ${r.firstTry ?? 0}／${r.steps} 步</p>` : ''}
           <p>${r.goalMet ? '⭐ 達到自己的目標' : '☆ 還在練習目標'}</p></div></li>`).join('')}</ol>
         <p class="record-msg" data-read data-say>${esc(recordCompare(list))}</p>
-        <p class="subtle" data-read data-say>${RECORD_NOTE}</p>
+        ${list.length > 2 ? '<p class="subtle" data-read data-say>卡片可以左右滑動。</p>' : ''}${note}
         <div class="record-actions"><button type="button" data-my-record="">← 看全部活動</button>${close}</div>`);
-      bindRecord(d, data); return;
+      bindRecord(d); return;
     }
     const ids = Object.keys(acts).filter(id => acts[id].length);
     const groups = [];
@@ -1948,9 +1957,9 @@
     paint(`<h2 id="myRecordTitle">📒 我的學習紀錄</h2><p class="record-msg" data-read data-say>${esc(head)}</p>
       ${groups.map(x => `${x.g ? `<h3 data-read>${esc(x.g)}</h3>` : ''}<ul class="record-list">${x.ids.map(id => { const l = acts[id], r = l.at(-1);
         return `<li><button type="button" data-my-record="${esc(id)}"><span class="record-act" data-read>${esc(title(id))}</span><span class="record-sum">做過 ${l.length} 次　最近：<span aria-hidden="true">${bulbs(r.hints)}</span>${r.steps ? `　✔ ${r.firstTry ?? 0}／${r.steps}` : ''}${r.goalMet ? '　⭐' : ''}</span></button></li>`; }).join('')}</ul>`).join('')}
-      ${ids.length ? `<p class="subtle" data-read data-say>點一個活動，看最近 5 次。${RECORD_NOTE}</p>` : ''}
+      ${ids.length ? '<p class="subtle" data-read data-say>點一個活動，看最近 5 次。</p>' : ''}${note}
       <div class="record-actions">${close}</div>`);
-    bindRecord(d, data);
+    bindRecord(d);
   }
   function bindRecord(d) { d.querySelectorAll('[data-record-close]').forEach(b => b.onclick = () => d.close()); d.querySelector('[data-my-record], [data-record-close]')?.focus(); }
   document.addEventListener('click', e => { const b = e.target.closest?.('[data-my-record]'); if (!b) return; e.preventDefault(); openRecord(b.dataset.myRecord || ''); });
