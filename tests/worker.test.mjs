@@ -786,7 +786,7 @@ test('第 29 版：實驗參數鎖定（判準不能改、AI 工具和快照不�
   const login=async teacher=>(await call('/api/test-login',{method:'POST',body:{username:'test',password:'test-pass',teacher}})).headers.get('set-cookie').split(';')[0];
   const t11=await login('T11');
   assert.equal((await call('/api/study/lock',{cookie:t11})).status,403,'只有主持人');
-  const g=(await call('/api/study/lock',{user:owner})).data;assert.equal(g.lock.locked,false);assert.equal(g.current.provider,'deepseek');assert.equal(g.current.siteVersion,'v45');
+  const g=(await call('/api/study/lock',{user:owner})).data;assert.equal(g.lock.locked,false);assert.equal(g.current.provider,'deepseek');assert.equal(g.current.siteVersion,'v46');
   const locked=await call('/api/study/lock',{method:'POST',user:owner,body:{action:'lock',reason:'前導試做結束'}});
   assert.equal(locked.status,200);assert.equal(locked.data.lock.snapshot.model,'deepseek-flash');assert.equal(locked.data.lock.snapshot.rules.lowAcc,60);assert.deepEqual(Object.keys(locked.data.lock.snapshot.promptVersions),['hint','summary','tutor']);
   assert.equal((await call('/api/study/lock',{method:'POST',user:owner,body:{action:'lock'}})).status,409);
@@ -907,4 +907,92 @@ test('第 41 版：情境組觸發節次檢查、教師名單、第二年計分�
   assert.equal((await call('/api/study/config',{method:'POST',user:owner,body:{rules:{minItems:10}}})).status,200);assert.equal(await okOf(id),true);assert.equal(await okOf(low),false);
   await call('/api/study/config',{method:'POST',user:owner,body:{rules:{minItems:5}}});
 assert.ok(y2.phases.some(p=>p.teacher==='T11'&&p.phase==='baseline'));
+});
+
+test('第 46 版：學生自己的學習紀錄（最近 5 次、不算示範與作廢節次、開關與研究階段）',async()=>{
+  const login=async teacher=>(await call('/api/test-login',{method:'POST',body:{username:'test',password:'test-pass',teacher}})).headers.get('set-cookie').split(';')[0];
+  const t11=await login('T11'),t12=await login('T12');
+  const code=(await call('/api/teacher/classes',{method:'POST',cookie:t11,body:{label:'資源班',days:7}})).data.class.code;
+  const sc=(await call('/api/class-login',{method:'POST',body:{code}})).headers.get('set-cookie').split(';')[0];
+  const rec={};
+  const start=async student=>{const r=await call('/api/sessions/start',{method:'POST',cookie:sc,body:{student,device:'平板'}});rec[student]=sc+'; '+r.headers.get('set-cookie').split(';')[0];return r.data.no;};
+  assert.equal(await start('T11-S41'),1);assert.equal(await start('T11-S41'),2);await start('T11-S42');await start('T11-S43');
+  const sum=(i,extra={})=>({rid:'myrec-'+String(i).padStart(3,'0'),sheet:'每題摘要',time:`2026-12-2${i<5?1:2} 10:0${i}:00`,version:'v46',student:'T11-S41',sessionNo:i<5?1:2,actId:'rectangle',mode:'self',hints:String(i),firstTry:3,steps:5,goalMet:i%2?'是':'否',watched:'否',...extra});
+  const rows=[1,2,3,4,5,6,7].map(i=>sum(i));rows.push(sum(8,{mode:'demo',hints:99}),sum(9,{actId:'square',hints:0,goalMet:'是',watched:'是'}),{...sum(10),sheet:'操作紀錄'});
+  assert.equal((await call('/api/records',{method:'POST',cookie:sc,body:{rows}})).status,200);
+  const mine=(await call('/api/my-record?student=T11-S41',{cookie:rec['T11-S41']})).data;
+  assert.equal(mine.on,true,'沒有研究階段：預設打開');
+  assert.deepEqual(mine.acts.rectangle.map(r=>r.hints),[3,4,5,6,7],'最近 5 次，由舊到新；示範不算');
+  assert.deepEqual(Object.keys(mine.acts.rectangle[0]).sort(),['firstTry','goalMet','hints','id','sessionNo','steps','time'],'只回傳這幾個欄位');
+  assert.equal(mine.acts.rectangle[0].id,'myrec-003');assert.deepEqual(mine.invalid,[]);
+  assert.equal(mine.acts.rectangle[4].goalMet,true);assert.equal(mine.acts.square[0].goalMet,false,'看示範完成不算達到目標');
+  // 作廢的節次不算
+  assert.equal((await call('/api/sessions/invalidate',{method:'POST',cookie:t11,body:{student:'T11-S41',no:2,reason:'device'}})).status,200);
+  const after=(await call('/api/my-record?student=T11-S41',{cookie:rec['T11-S41']})).data;
+  assert.deepEqual(after.acts.rectangle.map(r=>r.hints),[1,2,3,4]);assert.deepEqual(after.invalid,[2],'告訴平板哪幾節作廢了');
+  // 每個活動各自取最近 5 次：別的活動做很多次，也不會把較早的活動擠掉
+  const many=Array.from({length:30},(_,i)=>({...sum(1),rid:'myrec-m'+String(i).padStart(2,'0'),actId:'triangle',time:`2026-12-23 11:${String(i).padStart(2,'0')}:00`,sessionNo:1}));
+  assert.equal((await call('/api/records',{method:'POST',cookie:sc,body:{rows:many}})).status,200);
+  const after2=(await call('/api/my-record?student=T11-S41',{cookie:rec['T11-S41']})).data.acts;
+  // 超過 800 筆別的活動，舊活動的紀錄還在
+  const flood=Array.from({length:840},(_,i)=>({...sum(1),rid:'myrec-f'+String(i).padStart(3,'0'),actId:'parallelogram',time:`2026-12-24 ${String(10+Math.floor(i/60)).padStart(2,'0')}:${String(i%60).padStart(2,'0')}:00`,sessionNo:1}));
+  for(let i=0;i<flood.length;i+=40)assert.equal((await call('/api/records',{method:'POST',cookie:sc,body:{rows:flood.slice(i,i+40)}})).status,200);
+  const after3=(await call('/api/my-record?student=T11-S41',{cookie:rec['T11-S41']})).data.acts;
+  assert.equal(after3.parallelogram.length,5);assert.equal(after3.rectangle.length,4);assert.equal(after3.triangle.length,5);
+  assert.equal(after3.rectangle[0].time,'2026-12-21 10:01:00','時間保留到秒');
+  assert.equal(after2.triangle.length,5);assert.equal(after2.rectangle.length,4);assert.equal(after2.square,undefined,'作廢那一節的題目不算');
+  // 只設了小方語句軌別的學生也算研究中
+  assert.equal((await call('/api/study/phases',{method:'POST',user:owner,body:{kind:'track',participant:'T11-S43',phase:'fixed'}})).status,200);
+  assert.equal((await call('/api/my-record?student=T11-S43',{cookie:rec['T11-S43']})).data.on,false);
+  assert.equal((await call('/api/my-record?student=T11-S41',{cookie:t12})).status,403,'別班老師讀不到');
+  // 同班共用登入：這台平板開始本節時綁定的學生才讀得到
+  assert.equal((await call('/api/my-record?student=T11-S41',{cookie:sc})).data.error,'not_this_student');
+  assert.equal((await call('/api/my-record?student=T11-S42',{cookie:rec['T11-S41']})).data.error,'not_this_student','讀不到同學的');
+  assert.equal((await call('/api/my-record?student=T11-S41',{cookie:sc+'; __Host-area_rec=T11-S41.99999999999999.forged'})).status,403,'偽造的綁定沒有用');
+  assert.equal((await call('/api/my-record?student=T11-S41',{cookie:rec['T11-S41']+'.extra'})).status,403,'格式不對的綁定沒有用');
+  // 結束這位學生：清掉綁定
+  const unbind=await call('/api/my-record/unbind',{method:'POST',cookie:rec['T11-S41'],body:{}});
+  assert.equal(unbind.status,200);assert.match(unbind.headers.get('set-cookie'),/__Host-area_rec=;.*Max-Age=0/);
+  assert.equal((await call('/api/my-record/unbind',{method:'POST',body:{}})).status,200,'登入過期的裝置也能清掉自己的綁定');
+  assert.equal((await worker.fetch(new Request(origin+'/api/my-record/unbind',{method:'POST',headers:{origin:'https://evil.example'}}),env)).status,403,'跨來源不行');
+  assert.equal((await call('/api/my-record/unbind')).status,405);
+  // 重新登入（新的登入憑證）：舊的綁定失效
+  const sc2=(await call('/api/class-login',{method:'POST',body:{code}})).headers.get('set-cookie').split(';')[0];
+  assert.equal((await call('/api/my-record?student=T11-S41',{cookie:sc2+'; '+rec['T11-S41'].split('; ')[1]})).data.error,'not_this_student','重新登入後舊綁定沒有用');
+  assert.equal((await call('/api/my-record?student=T11-S41')).status,401);
+  // 有研究階段：預設關閉；打開要老師再確認一次；班級代碼的平板不能改
+  assert.equal((await call('/api/study/phases',{method:'POST',user:owner,body:{kind:'student',participant:'T11-S42',phase:'B'}})).status,200);
+  assert.deepEqual((await call('/api/my-record?student=T11-S42',{cookie:rec['T11-S42']})).data,{student:'T11-S42',on:false,set:false,study:true,acts:{}});
+  const sw=(cookie,body)=>call('/api/my-record',{method:'POST',cookie,body:{student:'T11-S42',sessionNo:3,...body}});
+  assert.equal((await sw(sc,{on:true,confirm:true})).data.error,'teacher_required');
+  assert.equal((await sw(t12,{on:true,confirm:true})).status,403);
+  assert.equal((await sw(t11,{on:true})).data.error,'in_study');
+  assert.equal((await sw(t11,{on:'yes'})).status,400);
+  assert.equal((await sw(t11,{on:true,confirm:true})).status,200);
+  assert.equal((await call('/api/my-record?student=T11-S42',{cookie:rec['T11-S42']})).data.on,true);
+  // 沒有研究階段的學生，老師也可以關掉
+  assert.equal((await call('/api/my-record',{method:'POST',cookie:t11,body:{student:'T11-S41',on:false}})).status,200);
+  assert.deepEqual((await call('/api/my-record?student=T11-S41',{cookie:rec['T11-S41']})).data.acts,{});
+  // 每次切換都記進設定變更；研究管理頁看得到每位學生的開關
+  const changes=(await call('/api/study/export?type=changes',{user:owner})).data;
+  const list=Array.isArray(changes)?changes:changes.rows||changes.changes||[];
+  assert.ok(JSON.stringify(list).includes('myRecord'),'設定變更有學習紀錄開關');
+  const st=(await call('/api/study/my-record',{user:owner})).data.rows;
+  assert.deepEqual(st.find(r=>r.student==='T11-S42'),{student:'T11-S42',on:true,set:true,study:true,registered:false,phase:'B'});
+  assert.deepEqual(st.find(r=>r.student==='T11-S41'),{student:'T11-S41',on:false,set:true,study:false,registered:false,phase:''});
+  assert.equal((await call('/api/study/my-record',{cookie:t11})).status,403);
+  // 主持人登記研究受試者（例如只做紙本探測）：關閉，之後打開也要確認；參與教師不能登記
+  assert.equal((await call('/api/my-record',{method:'POST',cookie:t11,body:{student:'T11-S44',on:false,study:true}})).status,400);
+  assert.equal((await call('/api/my-record',{method:'POST',user:owner,body:{student:'T11-S44',on:false,study:true}})).status,200);
+  assert.equal((await call('/api/my-record',{method:'POST',user:owner,body:{student:'T11-S44',on:true}})).data.error,'in_study');
+  assert.deepEqual((await call('/api/study/my-record',{user:owner})).data.rows.find(r=>r.student==='T11-S44'),{student:'T11-S44',on:false,set:true,study:true,registered:true,phase:''});
+  // 已經關閉、又有研究階段的學生，再登記也要真的存下來
+  assert.equal((await call('/api/my-record',{method:'POST',user:owner,body:{student:'T11-S42',on:false}})).status,200);
+  assert.equal((await call('/api/my-record',{method:'POST',user:owner,body:{student:'T11-S42',on:false,study:true}})).status,200);
+  assert.equal((await call('/api/study/my-record',{user:owner})).data.rows.find(r=>r.student==='T11-S42').registered,true);
+  // 同一秒好幾筆：保留哪 5 筆、怎麼排都固定（依 rid）
+  const same=Array.from({length:7},(_,i)=>({...sum(1),rid:'myrec-s'+i,actId:'rectangle',student:'T11-S45',time:'2026-12-25 09:00:00',hints:i,sessionNo:null}));
+  assert.equal((await call('/api/records',{method:'POST',cookie:sc,body:{rows:same}})).status,200);
+  await start('T11-S45');
+  assert.deepEqual((await call('/api/my-record?student=T11-S45',{cookie:rec['T11-S45']})).data.acts.rectangle.map(r=>r.hints),[2,3,4,5,6]);
 });
