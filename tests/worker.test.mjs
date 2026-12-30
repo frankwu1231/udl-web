@@ -583,6 +583,12 @@ test('第 26 版第四階段：學生研究階段、小老師小方支持階段�
     reply='看看它們算出來的兩個數一樣嗎？';assert.equal((await ask('sameNot')).data.source,'ai');
     reply='拼好的圖用了兩個圖嗎？';assert.equal((await ask('pieceRel')).data.source,'fallback');
     reply='請用手指一指格子裡的數。';assert.equal((await ask('sameNot',true)).data.source,'fallback','畫面的格子裡沒有數');
+    // v31 試說（2026-12-30）逐句看過的結果：不恰當的要擋，誤擋的要放行
+    for(const [id,again,line] of [['areaAsSide',false,'面積是裡面的格數，不是旁邊的邊長喔。'],['areaAsSide',true,'用手指比著數格子，再指著邊說說各有多長。'],['areaForPer',true,'唸題目，邊的用圍，裡面的用鋪，哪個？'],['tileCount',false,'數一數每一排的格子和題目的格數比一比。'],['tileCount',true,'先唸題目的格數，再一排一排加，跟它比一比。'],['roundUp',false,'剩下的地墊，也要一起算進去嗎？'],['roundUp',true,'剩下的地墊也要用，用手指指它們在哪裡。'],['fullFig',false,'看看題目的圖，拼好的整個圖和原來的地面有一樣嗎？'],['unfinished',false,'看看還有哪裡沒鋪滿方格？'],['topTimesBottom',false,'看看拼好的圖，平行的邊在哪裡呢？'],['wordFormula',false,'看看圖形和題目，它們在說什麼呢？'],['swapRows',false,'你看看這堆格子，橫的跟直的，哪個是排的方向？'],['cutShape',false,'把這兩塊看一看，是長方形嗎？']])
+      {reply=line;assert.equal((await ask(id,again)).data.source,'fallback',line);}
+    for(const [id,again,line] of [['perAsArea',false,'你剛剛看的是裡面，還是四周的邊呢？'],['perAsArea',true,'用手指沿著四周的邊走一遍，看是不是算這個。'],['missPiece',false,'把兩塊的面積都加起來了嗎？'],['cutShape',true,'用手指指看每一塊，它們是不是長方形？'],['roundUp',false,'看看買的地墊，能把地板鋪滿嗎？'],['tileCount',false,'排好的格子和題目的格數一樣多嗎？']])
+      {reply=line;assert.equal((await ask(id,again)).data.source,'ai',line);}
+    reply='請用手指一指格子裡的數。';await ask('sameNot',true);
     const last=(await call('/api/study/export?type=ai',{user:owner})).data.rows[0];assert.equal(JSON.parse(last.input).rejected,reply);assert.equal(last.task,'tutor');
     // 試說：只有主持人能用，紀錄的用途另外標
     const trial=who=>call('/api/tutor/line',{method:'POST',...who,body:{event:'wrong',stage:'guided',act:'rectangle',hint:'calc',again:false,trial:true}});
@@ -786,7 +792,7 @@ test('第 29 版：實驗參數鎖定（判準不能改、AI 工具和快照不�
   const login=async teacher=>(await call('/api/test-login',{method:'POST',body:{username:'test',password:'test-pass',teacher}})).headers.get('set-cookie').split(';')[0];
   const t11=await login('T11');
   assert.equal((await call('/api/study/lock',{cookie:t11})).status,403,'只有主持人');
-  const g=(await call('/api/study/lock',{user:owner})).data;assert.equal(g.lock.locked,false);assert.equal(g.current.provider,'deepseek');assert.equal(g.current.siteVersion,'v46');
+  const g=(await call('/api/study/lock',{user:owner})).data;assert.equal(g.lock.locked,false);assert.equal(g.current.provider,'deepseek');assert.equal(g.current.siteVersion,'v47');
   const locked=await call('/api/study/lock',{method:'POST',user:owner,body:{action:'lock',reason:'前導試做結束'}});
   assert.equal(locked.status,200);assert.equal(locked.data.lock.snapshot.model,'deepseek-flash');assert.equal(locked.data.lock.snapshot.rules.lowAcc,60);assert.deepEqual(Object.keys(locked.data.lock.snapshot.promptVersions),['hint','summary','tutor']);
   assert.equal((await call('/api/study/lock',{method:'POST',user:owner,body:{action:'lock'}})).status,409);
