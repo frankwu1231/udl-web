@@ -575,9 +575,16 @@ test('第 26 版第四階段：學生研究階段、小老師小方支持階段�
     const box={window:{}};vm.runInNewContext(fs.readFileSync(new URL('../public/tutor-hints.js',import.meta.url),'utf8'),box);const {ROWS}=box.window.areaTutorHints;
     assert.equal(Object.keys(ROWS).length,45);
     const ask=(hint,again=false,avoid=[])=>call('/api/tutor/line',{method:'POST',cookie:t10,body:{event:'wrong',stage:'guided',act:'rectangle',hint,again,avoid}});
-    for(const [id,r] of Object.entries(ROWS))for(const again of [false,true]){reply=r[again?'again':'first'];assert.equal((await ask(id,again)).data.source,'ai',id+'：'+reply);}
+    for(const [id,r] of Object.entries(ROWS))for(const again of [false,true]){reply=r[again?'again':'first'];const d=(await ask(id,again)).data;assert.equal(d.text,reply);
+      if(d.source!=='ai'){const e=(await call('/api/study/export?type=ai',{user:owner})).data.rows[0].error;assert.ok(again&&e==='rejected:no_action',id+'：'+reply+'：'+e);}}   // 沒有動作的固定句，AI 版會退回同一句
     for(const [id,line,avoid] of [['perForArea','題目要算的是裡面喔。'],['perForArea','你不會看題目，是裡面還是邊邊？'],['calc','慢慢來，再試試看。'],['addForArea','格子要用乘的算。'],['compareSize','格子多的是 A 比較大喔。',['A 比較大']],['unitLength','要用平方公分，不是線喔，看方格。'],['calc','再算一次，答案是十五。'],['calc','很棒，再算一次看看。']])
       {reply=line;const d=(await ask(id,true,avoid)).data;assert.equal(d.source,'fallback',line);assert.equal(d.text,ROWS[id].again);}
+    // 同一步再錯，只重複問一次不行，要請學生動手（v32 試說，2026-12-31）
+    for(const [id,line] of [['perForArea','題目要算的是裡面還是邊呢？'],['unitThing','想一想，這個東西有多大？'],['areaAsSide','這個數是總共幾格，還是邊有多長？'],['roundUp','看看買的地墊夠不夠鋪滿？']])
+      {reply=line;assert.equal((await ask(id,true)).data.source,'fallback',line);assert.equal((await ask(id)).data.source,'ai',line);}
+    for(const [id,line] of [['compareSize','先數數看每個格子有幾格，再比比看。'],['fillBox','這個長方形的邊對到哪個數字呢？'],['known','題目裡哪個數字是用來算面積的？'],['readSide','請你看第一塊邊旁邊的數字是多少？']])
+      {reply=line;assert.equal((await ask(id)).data.source,'fallback',line);}
+    for(const [id,r] of Object.entries(ROWS))for(const w of (r.ban||'').split('|').filter(Boolean))assert.ok(!r.focus.includes(w)&&!r.act.includes(w)&&!r.first.includes(w),id+'：提示重點用了不能說的詞 '+w);
     assert.equal((await ask('nope')).status,400);
     // 「兩個」是平常說法，可以用；拼幾片的題目照擋。被擋的原句留在紀錄裡
     reply='看看它們算出來的兩個數一樣嗎？';assert.equal((await ask('sameNot')).data.source,'ai');
@@ -792,7 +799,7 @@ test('第 29 版：實驗參數鎖定（判準不能改、AI 工具和快照不�
   const login=async teacher=>(await call('/api/test-login',{method:'POST',body:{username:'test',password:'test-pass',teacher}})).headers.get('set-cookie').split(';')[0];
   const t11=await login('T11');
   assert.equal((await call('/api/study/lock',{cookie:t11})).status,403,'只有主持人');
-  const g=(await call('/api/study/lock',{user:owner})).data;assert.equal(g.lock.locked,false);assert.equal(g.current.provider,'deepseek');assert.equal(g.current.siteVersion,'v47');
+  const g=(await call('/api/study/lock',{user:owner})).data;assert.equal(g.lock.locked,false);assert.equal(g.current.provider,'deepseek');assert.equal(g.current.siteVersion,'v48');
   const locked=await call('/api/study/lock',{method:'POST',user:owner,body:{action:'lock',reason:'前導試做結束'}});
   assert.equal(locked.status,200);assert.equal(locked.data.lock.snapshot.model,'deepseek-flash');assert.equal(locked.data.lock.snapshot.rules.lowAcc,60);assert.deepEqual(Object.keys(locked.data.lock.snapshot.promptVersions),['hint','summary','tutor']);
   assert.equal((await call('/api/study/lock',{method:'POST',user:owner,body:{action:'lock'}})).status,409);

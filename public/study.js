@@ -226,7 +226,7 @@
   // 小老師 AI 提示版的試說：逐列請 AI 說，被擋下的也列出原句和原因
   async function tutorTrial() {
     const H = window.areaTutorHints, L = window.areaTutorLines, btn = $('tutorTrial'), msg = $('tutorTrialMsg');
-    const WHY = { too_long: '太長', number: '有數字', banned_word: '用了不能用的詞', tone: '誇獎或否定學生', answer: '說出答案', off_target: '沒說到重點' };
+    const WHY = { too_long: '太長', number: '有數字', banned_word: '用了不能用的詞', tone: '誇獎、否定學生或直接講解', answer: '說出答案', off_target: '沒說到重點或用了不適合的說法', no_action: '沒有請學生動手' };
     const why = e => WHY[String(e).replace('rejected:', '')] || { ai_limit: '今天的次數用完了', ai_unavailable: '沒有設定 AI', locked_model: '模型和鎖定的不同', locked_prompt: '提示詞和鎖定的不同', ai_timeout: 'AI 太慢' }[e] || e || '';
     const jobs = Object.entries(H.ROWS).flatMap(([id, r]) => [false, true].map(again => ({ id, again, name: r.name, fixed: H.text(id, again) })));
     btn.disabled = true; $('tutorTrialCsv').hidden = true; let done = 0, next = 0;
