@@ -3934,6 +3934,8 @@ test('小老師小方：分頁暫存格式損壞時從頭開始，示範還是�
   const p = await tutorStudent('perimeter', 'demo'), { page } = p;
   for (const bad of ['{"asked":[],"predicted":[],"guesses":[["x",null],3]}', '{"asked":5,"predicted":{},"guesses":"abc"}', '{"asked":[]}', 'null', '不是 JSON']) {
     await page.evaluate(v => sessionStorage.setItem('tutor-progress-v40', v), bad); await page.reload();
+    // 重新載入後開始鈕可能晚一點才出現，先等到開始鈕或小方其中一個
+    await page.waitForFunction(() => ['#start', '#tutorBubble:not([hidden]) [data-tutor]'].some(q => document.querySelector(q)?.offsetParent));
     if (await page.locator('#start').isVisible().catch(() => false)) await p.start();
     await page.waitForSelector('#tutorBubble:not([hidden]) [data-tutor]'); await page.click('#tutorBubble [data-tutor]'); await page.waitForTimeout(300);
     assert.equal(await page.locator('#tutorBubble [data-tutor]').count(), 0, bad); assert.deepEqual(p.errors, [], bad);
@@ -4046,7 +4048,7 @@ test('小老師雙軌：固定語句版不呼叫 AI，同一步再錯換一句�
   assert.equal(await study.$eval(sel, s => s.disabled && s.value), 'ai');
   if (process.env.SHOT_DIR) { await study.setViewportSize({ width: 1100, height: 900 }); await study.locator('#phaseSection').screenshot({ path: process.env.SHOT_DIR + '/study.png' }); }
   // 試說全部錯誤類型：45 種各兩句，列出合格和被擋的原句
-  let n = 0; await study.route('**/api/tutor/line', r => { const b = r.request().postDataJSON(); assert.ok(b.trial && b.hint); return r.fulfill({ json: n++ % 3 ? { text: '看看圖。', source: 'ai', promptVersion: 'tutor-v32' } : { text: '再算。', source: 'fallback', error: 'rejected:number', rejected: '有三個', promptVersion: 'tutor-v31' } }); });
+  let n = 0; await study.route('**/api/tutor/line', r => { const b = r.request().postDataJSON(); assert.ok(b.trial && b.hint); return r.fulfill({ json: n++ % 3 ? { text: '看看圖。', source: 'ai', promptVersion: 'tutor-v33' } : { text: '再算。', source: 'fallback', error: 'rejected:number', rejected: '有三個', promptVersion: 'tutor-v31' } }); });
   await study.click('#tutorTrial'); await study.waitForFunction(() => /試完了：90 句有 60 句合格（67%）/.test(document.querySelector('#tutorTrialMsg').textContent));
   assert.match(await study.innerText('#tutorTrialOut'), /擋下：有數字/);
   if (process.env.SHOT_DIR) await study.locator('#aiSection').screenshot({ path: process.env.SHOT_DIR + '/trial.png' });
