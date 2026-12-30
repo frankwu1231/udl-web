@@ -4046,7 +4046,7 @@ test('小老師雙軌：固定語句版不呼叫 AI，同一步再錯換一句�
   assert.equal(await study.$eval(sel, s => s.disabled && s.value), 'ai');
   if (process.env.SHOT_DIR) { await study.setViewportSize({ width: 1100, height: 900 }); await study.locator('#phaseSection').screenshot({ path: process.env.SHOT_DIR + '/study.png' }); }
   // 試說全部錯誤類型：45 種各兩句，列出合格和被擋的原句
-  let n = 0; await study.route('**/api/tutor/line', r => { const b = r.request().postDataJSON(); assert.ok(b.trial && b.hint); return r.fulfill({ json: n++ % 3 ? { text: '看看圖。', source: 'ai', promptVersion: 'tutor-v31' } : { text: '再算。', source: 'fallback', error: 'rejected:number', rejected: '有三個', promptVersion: 'tutor-v31' } }); });
+  let n = 0; await study.route('**/api/tutor/line', r => { const b = r.request().postDataJSON(); assert.ok(b.trial && b.hint); return r.fulfill({ json: n++ % 3 ? { text: '看看圖。', source: 'ai', promptVersion: 'tutor-v32' } : { text: '再算。', source: 'fallback', error: 'rejected:number', rejected: '有三個', promptVersion: 'tutor-v31' } }); });
   await study.click('#tutorTrial'); await study.waitForFunction(() => /試完了：90 句有 60 句合格（67%）/.test(document.querySelector('#tutorTrialMsg').textContent));
   assert.match(await study.innerText('#tutorTrialOut'), /擋下：有數字/);
   if (process.env.SHOT_DIR) await study.locator('#aiSection').screenshot({ path: process.env.SHOT_DIR + '/trial.png' });

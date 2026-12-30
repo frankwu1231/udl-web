@@ -428,7 +428,7 @@ const DEFAULT_RULES={lowAcc:60,highAcc:80,indep:80,minItems:5,upN:3,downN:2,main
 const RULE_LIMITS={lowAcc:[0,100],highAcc:[0,100],indep:[0,100],minItems:[1,20],upN:[1,10],downN:[1,10],maintainN:[1,10],summaryChars:[100,600],stageUp:[0,100],stageDown:[0,100],stageN:[1,10],handsOnN:[1,20],teacherWait:[3,60],tutorChars:[10,40],showAdvice:[0,1]};
 // 第 29 版：實驗參數鎖定。前導試做後主持人按「鎖定」，把模型、提示詞版本、判準門檻與字數上限存成快照。
 // 鎖定期間：判準不能改；AI 的模型或提示詞版本和快照不同時一律改用固定內容（不讓不同的工具混進正式資料）。解鎖要寫理由，留下歷程。
-const SITE_VERSION='v46';
+const SITE_VERSION='v47';
 const PROMPT_VERSIONS=()=>({hint:HINT_PROMPT_VERSION,summary:SUMMARY_PROMPT_VERSION,tutor:TUTOR_PROMPT_VERSION});
 function aiSnapshot(env){const m=modelConfig(env);return {provider:m?.provider||'',model:m?.model||''};}
 async function studyLock(env){try{const row=await env.DB.prepare('SELECT value_json FROM study_config WHERE key = ?').bind('lock').first();return row?JSON.parse(row.value_json):{locked:false,history:[]};}catch{return {locked:false,history:[]};}}
@@ -835,19 +835,19 @@ await env.DB.batch(st);if(out.reason==='nextActivity')flags.nextActivity=true;if
 return json({student,act,stage:row.stage,...flags,history});}catch{return json({error:'research_storage_unavailable'},503);}}
 
 // 小方的語句：程式決定要說什麼（事件、步驟），AI 只換說法；不能有數字、不超過字數、只說一個動作；不合格就用固定語句
-const TUTOR_PROMPT_VERSION='tutor-v31',TUTOR_EVENTS=new Set(['right','wrong','idle','predict','compare']);
+const TUTOR_PROMPT_VERSION='tutor-v32',TUTOR_EVENTS=new Set(['right','wrong','idle','predict','compare']);
 const TUTOR_FIXED={right:'對了，你做得很仔細。',wrong:'再看一次圖，慢慢想。',idle:'停一下了。想想看：我在找什麼？',predict:'想一想，下一步要做什麼。',compare:'看看我們兩個哪裡一樣。'};
 async function tutorQuota(env,ws){if(!env.DB)return false;try{const day=new Date().toISOString().slice(0,10),row=await env.DB.prepare('INSERT INTO ai_usage (day,scope,calls) VALUES (?,?,1) ON CONFLICT(day,scope) DO UPDATE SET calls=calls+1 WHERE calls<600 RETURNING calls').bind(day,'tutor:'+ws).first();return !!row;}catch{return false;}}
 // 答錯時 AI 說的話另外檢查：不能否定或誇獎學生、不能說出正確選項或關鍵詞、二選一的題目不能只說一邊、要說到這種錯誤該看的地方
-const TUTOR_TONE=/你不會|不會算|不認真|不專心|笨|很差|太差|糟|不對|錯了|又錯|答錯|對了|答對|很棒|真棒|很好|太好了|厲害/;
+const TUTOR_TONE=/你不會|不會算|不認真|不專心|笨|很差|太差|糟|不對|錯了|又錯|答錯|對了|答對|很棒|真棒|很好|太好了|厲害|(?<!是)不是/;   // 「不是…」是直接講解或說他錯；「是不是」可以
 const plainText=t=>String(t).replace(/[^\u4e00-\u9fffA-Za-z0-9×÷＋+－-]/g,'');
 function hintLineCheck(t,row,avoid=[]){if(TUTOR_TONE.test(t))return 'tone';const p=plainText(t);if(avoid.some(a=>{const x=plainText(a);return x.length>1&&p.includes(x);})||row.leak&&new RegExp(row.leak.replaceAll('+','\\+')).test(t))return 'answer';
-if(row.pair){const [a,b]=TUTOR_HINTS.PAIRS[row.pair].map(x=>new RegExp(x).test(t));if(a!==b)return 'answer';}return new RegExp(row.words).test(t)?'':'off_target';}
+if(row.pair){const [a,b]=TUTOR_HINTS.PAIRS[row.pair].map(x=>new RegExp(x).test(t));if(a!==b)return 'answer';}return new RegExp(row.words).test(t)&&!(row.ban&&new RegExp(row.ban).test(t))?'':'off_target';}
 const hintPrompt=(row,again,limit)=>`你是國小面積課的小老師「小方」，陪一位可能有學習困難的國小學生解題。網站程式已經判斷學生這一步答錯了，也判斷出錯誤的類型。你的工作是照「提示重點」說一句話。${again?'學生在同一步又錯了一樣的地方，請他做一個動作（例如用手指指、點、比、唸、畫），做了就會自己發現。':'這是第一次錯，請他去看某個地方，或問他一個小問題，讓他自己發現。'}
-規則：只說一句話，國小中年級口語，不超過${limit}個字，只說一件事。不可以有任何數字（也不要寫二、兩、三）。不可以說出答案、正確的選項或要用的算法，也不可以說他對或錯、誇獎或批評他。題目是在兩個東西裡選一個時，兩個都要說到，或兩個都不說。不用這些詞：${banned}。要說到提示重點裡的地方，用得上的詞：${row.words.replaceAll('|','、')}。只說提示重點裡有的東西，不要說畫面上可能沒有的東西，也不要叫他寫、量、剪或圈，除非提示重點有寫。想說「兩個」時，改說「它們」或「每一個」。
+規則：只說一句話，國小中年級口語，最好在${Math.max(8,limit-7)}個字以內，最多${limit}個字，只問一個問題或只請他做一個動作，不要把好幾個動作接在一起。不要講解概念，不要用「不是……」的句子。不可以有任何數字（也不要寫二、兩、三）。不可以說出答案、正確的選項或要用的算法，也不可以說他對或錯、誇獎或批評他。題目是在兩個東西裡選一個時，兩個都要說到，或兩個都不說。不用這些詞：${banned}。要說到提示重點裡的地方，用得上的詞：${row.words.replaceAll('|','、')}。${row.ban?`這次不要說：${row.ban.replaceAll('|','、').replaceAll('？','')}。`:''}提示重點是給你看的，不要整句照唸；裡面如果有答案，改成問句讓他自己找。只說提示重點裡有的東西，不要說畫面上可能沒有的東西，也不要叫他寫、量、剪或圈，除非提示重點有寫。想說「兩個」時，改說「它們」或「每一個」。
 只輸出 JSON 物件 {"message":"語句"}。`;
-// 「兩個、兩邊、兩種」是平常的說法，不當成數字；拼幾片、半格湊幾個的題目，數量就是答案，所以照擋
-const hintNum=(t,id)=>HAS_NUM(['halfCell','pieceRel'].includes(id)?t:t.replace(/兩[個邊種]/g,''));
+// 「兩個、兩邊、兩種」和「四周」是平常的說法，不當成數字；忘了加另一塊時，圖上已經切好了，可以說「兩塊」；拼幾片、半格湊幾個的題目，數量就是答案，所以照擋
+const hintNum=(t,id)=>HAS_NUM(['halfCell','pieceRel'].includes(id)?t:t.replace(id==='missPiece'?/兩[個邊種塊]|四周/g:/兩[個邊種]|四周/g,''));
 async function tutorLine(request,env,who){if(!researchRole(who))return noResearch(who);if(!sameOrigin(request))return json({error:'origin'},403);
 const b=await readJson(request,1024);if(!b||!TUTOR_EVENTS.has(b.event)||!ACT_IDS.includes(b.act)||!TUTOR_STAGES.includes(b.stage)||b.stepTitle!==undefined&&!(typeof b.stepTitle==='string'&&/^[一-鿿0-9A-Za-z ，、（）？]{1,16}$/.test(b.stepTitle))||b.obs!==undefined&&!Object.hasOwn(OBS_LABELS,b.obs)||b.hint!==undefined&&(b.event!=='wrong'||typeof b.hint!=='string'||!Object.hasOwn(TUTOR_HINTS.ROWS,b.hint))||b.again!==undefined&&typeof b.again!=='boolean'||b.avoid!==undefined&&!(Array.isArray(b.avoid)&&b.avoid.length<=4&&b.avoid.every(x=>typeof x==='string'&&x.length<=40))||b.trial!==undefined&&(b.trial!==true||!b.hint))return json({error:'invalid_input'},400);
 if(b.trial&&!isResearcher(who))return notResearcher(who);   // 研究管理頁的「試說」：不混進學生的紀錄（用途是 tutor-test）
